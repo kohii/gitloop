@@ -46,10 +46,10 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PATH\tPHASE\tLAST_COMMIT\tLAST_PUSH\tLAST_ERROR\tBLOCKED\tLAST_AI_RESOLVE")
+	fmt.Fprintln(w, "PATH\tPHASE\tLAST_COMMIT\tLAST_PUSH\tLAST_ERROR\tWATCH_ERROR\tBLOCKED\tLAST_AI_RESOLVE")
 	for _, repo := range cfg.Repositories {
 		st, ok := sf.Repos[repo.Path]
-		phase, lastCommit, lastPush, lastError, blocked, lastAIResolve := "-", "-", "-", "-", "-", "-"
+		phase, lastCommit, lastPush, lastError, watchError, blocked, lastAIResolve := "-", "-", "-", "-", "-", "-", "-"
 		switch {
 		case !ok:
 			lastError = "not yet synced"
@@ -65,6 +65,9 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 			}
 			if st.LastError != "" {
 				lastError = st.LastError
+			}
+			if st.WatchError != "" {
+				watchError = st.WatchError
 			}
 			if st.BlockedReason != "" {
 				blocked = st.BlockedReason
@@ -84,7 +87,7 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 		if !repo.SyncsRemote() {
 			lastPush = "n/a"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", repo.Path, phase, lastCommit, lastPush, lastError, blocked, lastAIResolve)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", repo.Path, phase, lastCommit, lastPush, lastError, watchError, blocked, lastAIResolve)
 	}
 	return flushOrErr(w, stderr)
 }

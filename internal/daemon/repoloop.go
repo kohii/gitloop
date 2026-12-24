@@ -4,61 +4,53 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
-
-	"github.com/fsnotify/fsnotify"
 
 	"github.com/kohii/gitloop/internal/config"
 	"github.com/kohii/gitloop/internal/statemachine"
 )
 
-// runRepoLoop watches repo.Path for file changes and drives the settle /
-// max-wait debounced sync cycle, plus a periodic timer-driven cycle and any
-// out-of-band request arriving on trigger, until ctx is canceled. Under
+// runRepoLoop turns the working-tree changes announced on changes into settle /
+// max-wait debounced sync cycles, and adds a periodic timer-driven cycle and
+// any out-of-band request arriving on trigger, until ctx is canceled. Under
 // config.ModeCommitOnly the cycle stops after the auto-commit phase.
+//
+// Nothing may ever arrive on changes, as while the file watch is down; the
+// other two sources still run.
 //
 // A nil trigger means this loop has no out-of-band source, which is how tests
 // that only exercise the timers run.
-//
-// It returns nil only on a graceful ctx cancellation. Any other return is a
-// setup or watcher failure that the caller should treat as retryable.
-func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, trigger *repoTrigger, hostname string, logger *slog.Logger, recorder *statusRecorder) error {
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		return fmt.Errorf("creating watcher: %w", err)
+func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, changes changeSignal, trigger *repoTrigger, hostname string, logger *slog.Logger, recorder *statusRecorder) {
+	// The repository may not be readable yet, as when it lives on a volume that
+	// is mounted after login, so an undecided mode is looked at again by every
+	// cycle.
+	modeDecided := false
+	decideMode := func() {
+		if modeDecided {
+			return
+		}
+		repo, modeDecided = resolveRepositoryMode(git, repo, logger)
+		if !repo.SyncsRemote() {
+			logger.Info("commit-only mode: this repository will not fetch, merge, or push")
+		}
 	}
-	defer watcher.Close()
-
-	if err := addRecursive(watcher, repo.Path); err != nil {
-		return fmt.Errorf("watching %s: %w", repo.Path, err)
-	}
-
-	repo = resolveRepositoryMode(git, repo, logger)
-
-	// A commit-only repository has no remote to talk to, so its cycle stops
-	// after the auto-commit phase.
-	syncsRemote := repo.SyncsRemote()
-	if !syncsRemote {
-		logger.Info("commit-only mode: this repository will not fetch, merge, or push")
-	}
+	decideMode()
 
 	var settleTimer, maxWaitTimer *time.Timer
 	defer stopTimer(settleTimer)
 	defer stopTimer(maxWaitTimer)
 
 	// With nothing to fetch, this timer still earns its keep as a safety net
-	// for working-tree changes the watcher missed (dropped fsnotify events,
+	// for working-tree changes nobody announced (the file watch is down,
 	// edits made while the daemon was down).
 	fetchTicker := time.NewTicker(repo.FetchInterval)
 	defer fetchTicker.Stop()
 
 	runCycle := func(trigger string) {
 		logger.Info("running sync cycle", "trigger", trigger)
+		decideMode()
+		syncsRemote := repo.SyncsRemote()
 
 		// PreCheck + fetch are safe outside the save lock: they never write
 		// to the working tree (fetch only writes under .git/), and holding
@@ -183,7 +175,7 @@ func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, tri
 
 	if repo.IsCommittedSync() {
 		// Manual commits change .git rather than the watched working tree, so
-		// there may be no fsnotify event after the user commits. Run once at
+		// no change is announced after the user commits. Run once at
 		// startup to avoid waiting for the first interval tick.
 		runCycle("startup")
 	}
@@ -199,23 +191,9 @@ func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, tri
 
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 
-		case event, ok := <-watcher.Events:
-			if !ok {
-				return fmt.Errorf("watcher events channel closed unexpectedly")
-			}
-			if shouldIgnore(event.Name) {
-				continue
-			}
-			if event.Op&fsnotify.Create != 0 {
-				if info, statErr := os.Stat(event.Name); statErr == nil && info.IsDir() {
-					if err := addRecursive(watcher, event.Name); err != nil {
-						logger.Warn("failed to watch new directory", "path", event.Name, "error", err)
-					}
-				}
-			}
-
+		case <-changes:
 			if settleTimer == nil {
 				settleTimer = time.NewTimer(repo.Settle)
 			} else {
@@ -225,12 +203,6 @@ func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, tri
 			if maxWaitTimer == nil {
 				maxWaitTimer = time.NewTimer(repo.MaxWait)
 			}
-
-		case err, ok := <-watcher.Errors:
-			if !ok {
-				return fmt.Errorf("watcher errors channel closed unexpectedly")
-			}
-			logger.Warn("watcher error", "error", err)
 
 		case <-settleC:
 			settleTimer = nil
@@ -313,24 +285,25 @@ func applyInterruptedCycleProgress(recorder *statusRecorder, repoPath string, re
 // the Git repository has no remotes. An explicit mode or workflow always wins:
 // in particular, mode: sync remains a loud choice when its configured remote
 // is missing or misspelled. A failure to inspect remotes is also not treated
-// as proof that there are none, so the existing sync-mode error remains visible.
-func resolveRepositoryMode(git GitClient, repo config.Repository, logger *slog.Logger) config.Repository {
+// as proof that there are none, so the existing sync-mode error remains visible;
+// decided is false then, meaning that asking again later may change the answer.
+func resolveRepositoryMode(git GitClient, repo config.Repository, logger *slog.Logger) (resolved config.Repository, decided bool) {
 	if repo.Mode == config.ModeCommitOnly || repo.ModeWasExplicitlySet() ||
 		repo.WorkflowWasExplicitlySet() || repo.IsCommittedSync() {
-		return repo
+		return repo, true
 	}
 
 	remotes, err := git.RemoteNames()
 	if err != nil {
 		logger.Warn("failed to inspect git remotes; keeping sync mode", "error", err)
-		return repo
+		return repo, false
 	}
 	if len(remotes) == 0 {
 		repo.Mode = config.ModeCommitOnly
 		repo.Workflow = config.WorkflowAutoCommitOnly
 		logger.Info("no git remotes configured; using commit-only mode")
 	}
-	return repo
+	return repo, true
 }
 
 func applyCycleResult(recorder *statusRecorder, repoPath string, result cycleResult, logger *slog.Logger) {
@@ -373,34 +346,6 @@ func applyCycleResult(recorder *statusRecorder, repoPath string, result cycleRes
 	if result.Err != nil {
 		logger.Error("sync cycle failed", "error", result.Err)
 	}
-}
-
-// addRecursive adds watches for root and every subdirectory except .git.
-func addRecursive(w *fsnotify.Watcher, root string) error {
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() {
-			return nil
-		}
-		if d.Name() == ".git" {
-			return filepath.SkipDir
-		}
-		return w.Add(path)
-	})
-}
-
-// shouldIgnore reports whether path falls under a .git directory. Watches
-// are never added under .git (see addRecursive), so this is a defensive
-// second layer against self-triggering on gitloop's own commits.
-func shouldIgnore(path string) bool {
-	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if part == ".git" {
-			return true
-		}
-	}
-	return false
 }
 
 func stopTimer(t *time.Timer) {

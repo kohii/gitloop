@@ -32,7 +32,7 @@ func (r triggerReason) isEnvironmental() bool {
 // after the request, not that every request gets one of its own: ten arriving
 // while a cycle is in flight collapse into a single follow-up.
 //
-// It is owned by the Daemon rather than by the watch loop, so that it
+// It is owned by the Daemon rather than by the repository loop, so that it
 // outlives a loop that failed and is waiting out its retry backoff. A request
 // that arrives during that window is still there when the loop comes back,
 // instead of having been sent to a channel nobody reads any more.
@@ -83,9 +83,9 @@ func (t *repoTrigger) take() triggerReason {
 	return reason
 }
 
-// signals is the channel a watch loop selects on. A nil trigger yields a nil
-// channel, which in a select is simply never ready — that is how a loop with
-// no out-of-band source runs.
+// signals is the channel a repository loop selects on. A nil trigger yields a
+// nil channel, which in a select is simply never ready — that is how a loop
+// with no out-of-band source runs.
 func (t *repoTrigger) signals() <-chan struct{} {
 	if t == nil {
 		return nil

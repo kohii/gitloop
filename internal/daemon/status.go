@@ -41,6 +41,11 @@ type RepoStatus struct {
 	// config.ModeCommittedSync.
 	LastSuccessfulSyncAt time.Time `json:"last_successful_sync_at,omitempty"`
 	LastError            string    `json:"last_error,omitempty"`
+	// WatchError is why the repository's file watch is currently down, or ""
+	// while it is up. Changes still get committed while it is set, but only by
+	// the interval and on-demand cycles. It is separate from LastError because
+	// those cycles succeed and would clear it.
+	WatchError string `json:"watch_error,omitempty"`
 	// BlockedReason explains why a committed-sync repository could not safely
 	// advance its checked-out branch. It is empty for ordinary successes.
 	BlockedReason string `json:"blocked_reason,omitempty"`
@@ -155,6 +160,19 @@ func (r *statusRecorder) update(repoPath string, mutate func(*RepoStatus)) error
 	r.file.Repos[repoPath] = st
 
 	return r.file.Save(r.path)
+}
+
+// setWatchError records why repoPath's file watch is down, or with "" that it
+// is up. Recording what is already recorded writes nothing, so a healthy watch
+// leaves a repository that has not synced yet without an entry.
+func (r *statusRecorder) setWatchError(repoPath, message string) error {
+	r.mu.Lock()
+	unchanged := r.file.Repos[repoPath].WatchError == message
+	r.mu.Unlock()
+	if unchanged {
+		return nil
+	}
+	return r.update(repoPath, func(s *RepoStatus) { s.WatchError = message })
 }
 
 // recordAIResolveSuccess stamps LastAIResolveAt and clears any prior

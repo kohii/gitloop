@@ -15,9 +15,8 @@ generated launchd agent looks like.
   compatible with whatever git config (credential helpers, hooks) the user
   already has. Any git from 2.29 onward will do — see "Why fetch doesn't
   write FETCH_HEAD" for the single flag that sets that floor.
-- **`github.com/fsnotify/fsnotify`** for file watching. It's the de facto
-  standard cross-platform (kqueue/inotify/ReadDirectoryChangesW) wrapper;
-  nothing gitloop needs justifies a custom syscall layer.
+- **FSEvents via cgo** for file watching on macOS, and
+  **`github.com/fsnotify/fsnotify`** elsewhere. See "File watching" below.
 - **`go.yaml.in/yaml/v3`** for config parsing. Config is a small, mostly-flat
   structure; a full config framework would be more machinery than the
   problem needs.
@@ -43,11 +42,51 @@ see "Package boundaries" below.
   string). No git or filesystem access; testable with plain data.
 - `internal/config` — YAML -> validated `Config`, defaults applied, `~`
   expanded. No knowledge of git or the daemon loop.
+- `internal/treewatch` — reports that something outside `.git` changed in a
+  working tree. The only package that knows which OS it runs on for that, and
+  the only one with cgo in it. No knowledge of git beyond the `.git` name.
 - `internal/daemon` — the only package that wires the others together:
-  fsnotify, debounce timers, per-repository goroutines, conflict recovery,
+  the file watch, debounce timers, per-repository goroutines, conflict recovery,
   status persistence. It depends on a `GitClient` interface (satisfied by
   `gitcmd.Runner`) rather than `gitcmd` directly, so tests drive the loop
   against an in-memory fake instead of a real checkout.
+
+### File watching
+
+macOS must not use fsnotify here. Its kqueue backend opens a descriptor for
+every file in every watched directory, so a large enough repository exhausts
+not only the process's limit but the system-wide table, and unrelated
+processes crash. An FSEvents stream covers a whole tree with a number of
+descriptors that doesn't depend on what the tree holds, and starts without
+walking it.
+
+The binding is a small one of our own. `github.com/fsnotify/fsevents` also
+needs cgo, has had no commits since May 2024, and doesn't check for a stream
+that could not be created. `github.com/ebitengine/purego` would avoid cgo, but
+by standing in for the Go runtime's own cgo support, which ties the build to
+Go runtime internals that change between releases — a poor trade for a program
+installed with whatever Go the user has. The price of cgo is that installing
+needs a C compiler; without one the build fails rather than producing a daemon
+that can't watch.
+
+FSEvents differs from fsnotify in ways the binding has to absorb:
+
+- It reports real paths, with symlinks followed and letter case as on disk,
+  however the root was spelled. The root is resolved the same way first, so
+  that the search for `.git` can be limited to the part below it.
+- It may merge or drop events and say only that it did. That counts as a
+  change: a cycle that finds nothing costs little, a missed edit waits for the
+  next interval.
+- It watches a path rather than a directory, and says nothing about the root
+  being moved or replaced unless asked. The watch asks, ends with an error when
+  it happens, and the retry resolves the path again.
+
+**The watch is an accelerator, not a precondition.** It runs in its own
+goroutine per repository (`fileWatch`), next to `runRepoLoop`, and the two
+share only a one-slot "something changed" signal. When the watch can't start
+or dies, the loop keeps running interval and on-demand cycles, and the watch
+alone is retried with backoff. A watch that comes back signals a change, since
+nobody saw what happened while it was down.
 
 ### Workflow contracts
 
@@ -369,7 +408,7 @@ crash/staleness detection.
 
 - `pid` — the daemon's own process ID, written once at startup.
 - `last_heartbeat_at` — stamped every 5 seconds by `Daemon.runHeartbeat`, a
-  goroutine independent of every repository's watch/sync loop. A consumer
+  goroutine independent of every repository's sync loop. A consumer
   combines this with `pid` to tell "gitloop crashed" apart from "gitloop is
   just idle or backed off": if `last_heartbeat_at` is stale or `pid` no
   longer exists, treat gitloop as not running regardless of what any
@@ -394,6 +433,9 @@ crash/staleness detection.
   from before: timestamps of the last auto-commit and push, the most recent
   cycle's error (or a `"skipped: ..."` guard/lock reason), and when the
   entry was last written.
+- `watch_error` — why the file watch is down, absent while it is up. Separate
+  from `last_error` because the interval cycles that go on without the watch
+  succeed, and would clear it.
 - `blocked_reason` — a concise reason a committed-sync cycle deliberately
   stopped, such as `dirty-working-tree`, `diverged-history`, or
   `operation-in-progress`. It is cleared by the next cycle that completes
@@ -477,7 +519,8 @@ anywhere in that repository's loop (including the git client factory call)
 is recovered in `Daemon.runRepoGuarded` and converted to an error, which
 triggers an exponential backoff retry (30s initial, doubling, capped at
 10 minutes) rather than crashing the process or affecting other
-repositories. `context` cancellation (SIGTERM/SIGINT via
+repositories. The repository's file watch is retried on the same schedule but
+separately (see "File watching"). `context` cancellation (SIGTERM/SIGINT via
 `signal.NotifyContext` in `cmd/gitloop/run.go`) propagates to every
 goroutine for a graceful shutdown, checked ahead of the retry path so a
 canceled context never triggers a spurious backoff sleep.
