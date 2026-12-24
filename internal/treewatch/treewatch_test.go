@@ -13,14 +13,13 @@ import (
 
 type watchFunc func(ctx context.Context, root string, h Handler) error
 
-// implementations are held to one contract, whichever of them this platform's
-// Watch is.
+// implementations must all meet the same contract. Outside macOS the two are
+// the same.
 var implementations = map[string]watchFunc{
 	"native":   Watch,
 	"fsnotify": watchFSNotify,
 }
 
-// running is one watch started by startWatch.
 type running struct {
 	t       *testing.T
 	changes chan struct{}

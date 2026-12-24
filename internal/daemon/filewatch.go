@@ -53,8 +53,8 @@ func (w fileWatch) run(ctx context.Context) {
 		}
 		recovering = true
 
-		// A watch that held for a while is a fresh problem, not one more
-		// failure in the same row.
+		// Failing after having held for a while is a new problem, not one more
+		// failure in a row.
 		if time.Since(started) > w.maxBackoff {
 			backoff = w.initialBackoff
 		}

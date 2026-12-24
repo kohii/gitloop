@@ -95,9 +95,6 @@ func TestDaemonKeepsCommittingWhileTheFileWatchCannotStart(t *testing.T) {
 	}
 }
 
-// TestFileWatchRecoversFromEveryKindOfFailure walks one watch through failing
-// to start, panicking, and dying midway, then checks that it ends up watching
-// again, says so in the status, and asks for a cycle to cover the gap.
 func TestFileWatchRecoversFromEveryKindOfFailure(t *testing.T) {
 	statusPath := filepath.Join(t.TempDir(), "status.json")
 	recorder, err := newStatusRecorder(statusPath)

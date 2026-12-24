@@ -16,8 +16,8 @@ import (
 // any out-of-band request arriving on trigger, until ctx is canceled. Under
 // config.ModeCommitOnly the cycle stops after the auto-commit phase.
 //
-// It doesn't know who announces changes or whether anyone does; without them
-// the other two sources still run.
+// Nothing may ever arrive on changes, as while the file watch is down; the
+// other two sources still run.
 //
 // A nil trigger means this loop has no out-of-band source, which is how tests
 // that only exercise the timers run.
@@ -50,8 +50,6 @@ func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, cha
 	runCycle := func(trigger string) {
 		logger.Info("running sync cycle", "trigger", trigger)
 		decideMode()
-		// A commit-only repository has no remote to talk to, so its cycle
-		// stops after the auto-commit phase.
 		syncsRemote := repo.SyncsRemote()
 
 		// PreCheck + fetch are safe outside the save lock: they never write

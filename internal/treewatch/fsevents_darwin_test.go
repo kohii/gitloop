@@ -64,7 +64,7 @@ func TestWatchFollowsHoweverTheRootIsSpelled(t *testing.T) {
 }
 
 func TestClassifyEvent(t *testing.T) {
-	// Values from FSEvents.h.
+	// Copied from FSEvents.h, since test files can't use cgo.
 	const (
 		mustScanSubDirs = 0x1
 		userDropped     = 0x2

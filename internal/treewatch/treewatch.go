@@ -8,8 +8,9 @@
 //	func Watch(ctx context.Context, root string, h Handler) error
 //
 // Watch covers root and everything below it, including directories created
-// later, until ctx is canceled, and then returns nil with all of its resources
-// released. Any other return is an error meaning the tree is no longer
+// later, until ctx is canceled, and then returns nil. Its resources are
+// released by then, except that the system may take a moment longer to close
+// descriptors. Any other return is an error meaning the tree is no longer
 // watched; calling Watch again is the way to recover.
 package treewatch
 

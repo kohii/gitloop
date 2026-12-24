@@ -51,8 +51,8 @@ func startWatchedRepo(t *testing.T, git GitClient, dir string, settle, maxWait t
 		t.Fatalf("newStatusRecorder: %v", err)
 	}
 
-	// A watch may report changes made just before it started. Keep the ones the
-	// test made while setting dir up out of what it observes.
+	// A watch may report changes made just before it started, so let the test's
+	// own setup of dir age first.
 	time.Sleep(200 * time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -146,8 +146,6 @@ func TestRunRepoLoopIgnoresGitDirectories(t *testing.T) {
 	waitFor(t, 2*time.Second, func() bool { return git.commitCount() == 1 })
 }
 
-// TestRunRepoLoopSeesChangesInsideNewDirectories pins that the watch follows
-// the tree as it grows, not only the directories it started with.
 func TestRunRepoLoopSeesChangesInsideNewDirectories(t *testing.T) {
 	dir := t.TempDir()
 	git := &fakeGit{}
@@ -167,7 +165,6 @@ func TestRunRepoLoopSeesChangesInsideNewDirectories(t *testing.T) {
 	waitFor(t, 2*time.Second, func() bool { return git.commitCount() == 1 })
 }
 
-// openFDs counts this process's open file descriptors.
 func openFDs(t *testing.T) int {
 	t.Helper()
 	entries, err := os.ReadDir("/dev/fd")
@@ -177,8 +174,6 @@ func openFDs(t *testing.T) int {
 	return len(entries)
 }
 
-// TestRunRepoLoopReleasesTheWatchOnCancel pins that stopping a loop gives
-// back every descriptor its watch opened.
 func TestRunRepoLoopReleasesTheWatchOnCancel(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"a", "b", "c"} {

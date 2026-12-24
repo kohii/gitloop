@@ -122,8 +122,8 @@ func (d *Daemon) stateDir() string {
 }
 
 // Run starts one sync loop and one file watch per configured repository, plus
-// the heartbeat goroutine and the control socket, and blocks until ctx is canceled and all
-// of them have shut down gracefully.
+// the heartbeat goroutine and the control socket, and blocks until ctx is
+// canceled and all of them have shut down gracefully.
 //
 // It returns ErrDaemonAlreadyRunning if another daemon holds the process
 // lock.
@@ -204,7 +204,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 // runHeartbeat stamps the status file's LastHeartbeatAt every
 // d.heartbeatInterval until ctx is canceled. It runs independently of every
-// repository's watch/sync loop so a consumer of the status file can tell
+// repository's sync loop so a consumer of the status file can tell
 // the daemon process itself is alive even while every repository loop is
 // idle, backed off, or blocked on a slow git command.
 func (d *Daemon) runHeartbeat(ctx context.Context, recorder *statusRecorder) {

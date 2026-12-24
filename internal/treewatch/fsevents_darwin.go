@@ -78,7 +78,7 @@ func Watch(ctx context.Context, root string, h Handler) error {
 		return err
 	}
 
-	s := &stream{root: root, changed: h.Changed, rootMoved: make(chan struct{}, 1)}
+	s := &eventSink{root: root, changed: h.Changed, rootMoved: make(chan struct{}, 1)}
 	handle := cgo.NewHandle(s)
 	defer handle.Delete()
 
@@ -107,8 +107,9 @@ func Watch(ctx context.Context, root string, h Handler) error {
 }
 
 // realPath resolves path the way FSEvents spells it when reporting events:
-// symlinks followed, and letter case as stored on disk. filepath.EvalSymlinks
-// keeps the caller's letter case.
+// symlinks followed, and letter case as stored on disk. insideGitDir needs that
+// to cut the root off an event's path. filepath.EvalSymlinks keeps the caller's
+// letter case.
 func realPath(path string) (string, error) {
 	cPath := C.CString(path)
 	defer C.free(unsafe.Pointer(cPath))
@@ -120,8 +121,7 @@ func realPath(path string) (string, error) {
 	return C.GoString(resolved), nil
 }
 
-// stream is the Go side of one running FSEvents stream.
-type stream struct {
+type eventSink struct {
 	root      string
 	changed   func()
 	rootMoved chan struct{}
@@ -152,7 +152,7 @@ func classifyEvent(root, path string, flags uint32) eventKind {
 
 //export treewatchDeliver
 func treewatchDeliver(handle C.uintptr_t, count C.size_t, paths **C.char, flags *C.FSEventStreamEventFlags) {
-	s := cgo.Handle(handle).Value().(*stream)
+	s := cgo.Handle(handle).Value().(*eventSink)
 	eventPaths := unsafe.Slice(paths, int(count))
 	eventFlags := unsafe.Slice(flags, int(count))
 
