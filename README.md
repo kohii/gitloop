@@ -18,6 +18,9 @@ its own goroutine, so a problem in one repository never affects another.
 go install github.com/kohii/gitloop/cmd/gitloop@latest
 ```
 
+Building needs a C compiler, because file watching calls a macOS framework.
+`xcode-select --install` provides one.
+
 ## Configuration
 
 gitloop reads YAML from `~/.config/gitloop/config.yaml` by default (override
@@ -205,10 +208,14 @@ config path or executable registration.
 table:
 
 ```
-PATH                PHASE  LAST_COMMIT                LAST_PUSH                  LAST_ERROR      BLOCKED             LAST_AI_RESOLVE
-/Users/you/notes    idle   2026-07-07T07:07:47+09:00  2026-07-07T07:07:47+09:00  -               -                    -
-/Users/you/journal  -      -                          -                          not yet synced  -                    -
+PATH                PHASE  LAST_COMMIT                LAST_PUSH                  LAST_ERROR      WATCH_ERROR  BLOCKED  LAST_AI_RESOLVE
+/Users/you/notes    idle   2026-07-07T07:07:47+09:00  2026-07-07T07:07:47+09:00  -               -            -        -
+/Users/you/journal  -      -                          -                          not yet synced  -            -        -
 ```
+
+`WATCH_ERROR` is why file watching is currently down for a repository. gitloop
+keeps retrying it, and until it is back, changes are picked up by the periodic
+cycle (`fetch_interval`) and `gitloop sync` instead of right after an edit.
 
 The `BLOCKED` column reports why a committed-sync repository is waiting,
 such as `dirty-working-tree` or `diverged-history`.
@@ -394,6 +401,9 @@ can watch gitloop's state without talking to it directly:
   completes without error, so a long-stale value — even while `last_error`
   looks clean — is a sign that syncing has quietly stopped working (e.g.
   expired push credentials).
+- **`repos[path].watch_error`** is present while file watching is down for the
+  repository. Syncing continues at `fetch_interval`, so `last_error` can be
+  empty at the same time.
 - **`repos[path].last_ai_resolve_at`** / **`last_ai_resolve_error`** cover
   the `on_conflict: claude` path specifically, which `last_error` doesn't:
   `last_error` only reflects the most recent whole cycle, so an AI

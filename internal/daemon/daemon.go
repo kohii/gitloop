@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/kohii/gitloop/internal/config"
+	"github.com/kohii/gitloop/internal/treewatch"
 )
 
 const (
-	// initialBackoff is how long a repository's watch loop waits before its
-	// first retry after a failure.
+	// initialBackoff is how long a repository's loop or file watch waits
+	// before its first retry after a failure.
 	initialBackoff = 30 * time.Second
 	// maxBackoff caps the exponential backoff between retries.
 	maxBackoff = 10 * time.Minute
@@ -32,6 +33,7 @@ type Daemon struct {
 	statusPath        string
 	hostname          string
 	gitFor            gitFactory
+	watch             watchFunc
 	initialBackoff    time.Duration
 	maxBackoff        time.Duration
 	heartbeatInterval time.Duration
@@ -57,6 +59,12 @@ func WithStatusPath(path string) Option {
 // defaultGitFactory (gitcmd.New).
 func withGitFactory(f gitFactory) Option {
 	return func(d *Daemon) { d.gitFor = f }
+}
+
+// withWatch overrides how a repository's working tree is watched. It exists
+// for tests; production code always uses treewatch.Watch.
+func withWatch(w watchFunc) Option {
+	return func(d *Daemon) { d.watch = w }
 }
 
 // withBackoff overrides the retry backoff schedule. It exists for tests;
@@ -85,6 +93,7 @@ func New(cfg *config.Config, opts ...Option) (*Daemon, error) {
 		logger:            slog.Default(),
 		hostname:          host,
 		gitFor:            defaultGitFactory,
+		watch:             treewatch.Watch,
 		initialBackoff:    initialBackoff,
 		maxBackoff:        maxBackoff,
 		heartbeatInterval: heartbeatInterval,
@@ -112,8 +121,8 @@ func (d *Daemon) stateDir() string {
 	return filepath.Dir(d.statusPath)
 }
 
-// Run starts one watch loop per configured repository, plus the heartbeat
-// goroutine and the control socket, and blocks until ctx is canceled and all
+// Run starts one sync loop and one file watch per configured repository, plus
+// the heartbeat goroutine and the control socket, and blocks until ctx is canceled and all
 // of them have shut down gracefully.
 //
 // It returns ErrDaemonAlreadyRunning if another daemon holds the process
@@ -166,11 +175,28 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 
 	for _, repo := range d.cfg.Repositories {
+		changes := newChangeSignal()
+		logger := d.logger.With("repo", filepath.Base(repo.Path))
+
 		wg.Add(1)
-		go func(repo config.Repository) {
+		go func() {
 			defer wg.Done()
-			d.superviseRepo(ctx, repo, triggers[repo.Path], recorder)
-		}(repo)
+			fileWatch{
+				repoPath:       repo.Path,
+				watch:          d.watch,
+				changes:        changes,
+				initialBackoff: d.initialBackoff,
+				maxBackoff:     d.maxBackoff,
+				logger:         logger,
+				recorder:       recorder,
+			}.run(ctx)
+		}()
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d.superviseRepo(ctx, repo, changes, triggers[repo.Path], logger, recorder)
+		}()
 	}
 	wg.Wait()
 	return nil
@@ -201,24 +227,18 @@ func (d *Daemon) runHeartbeat(ctx context.Context, recorder *statusRecorder) {
 	}
 }
 
-// superviseRepo runs repo's watch loop, restarting it with exponential
-// backoff on failure (including recovered panics) until ctx is canceled.
-func (d *Daemon) superviseRepo(ctx context.Context, repo config.Repository, trigger *repoTrigger, recorder *statusRecorder) {
-	logger := d.logger.With("repo", filepath.Base(repo.Path))
+// superviseRepo runs repo's sync loop, restarting it with exponential backoff
+// after a panic, until ctx is canceled.
+func (d *Daemon) superviseRepo(ctx context.Context, repo config.Repository, changes changeSignal, trigger *repoTrigger, logger *slog.Logger, recorder *statusRecorder) {
 	backoff := d.initialBackoff
 
 	for ctx.Err() == nil {
-		err := d.runRepoGuarded(ctx, repo, trigger, logger, recorder)
+		err := d.runRepoGuarded(ctx, repo, changes, trigger, logger, recorder)
 		if ctx.Err() != nil {
 			return
 		}
-		if err == nil {
-			// A nil, non-canceled return means the loop chose to stop on
-			// its own; nothing to retry.
-			return
-		}
 
-		logger.Error("repository watch loop failed, will retry", "error", err, "backoff", backoff)
+		logger.Error("repository loop failed, will retry", "error", err, "backoff", backoff)
 		if updateErr := recorder.update(repo.Path, func(s *RepoStatus) { s.LastError = err.Error() }); updateErr != nil {
 			logger.Error("writing status file failed", "error", updateErr)
 		}
@@ -235,14 +255,15 @@ func (d *Daemon) superviseRepo(ctx context.Context, repo config.Repository, trig
 	}
 }
 
-// runRepoGuarded runs one repository's watch loop with panic recovery, so a
-// bug triggered by one repository's state can't take down the others or the
-// parent process.
-func (d *Daemon) runRepoGuarded(ctx context.Context, repo config.Repository, trigger *repoTrigger, logger *slog.Logger, recorder *statusRecorder) (err error) {
+// runRepoGuarded runs one repository's loop until ctx is canceled, turning a
+// panic into an error, so a bug triggered by one repository's state can't take
+// down the others or the parent process.
+func (d *Daemon) runRepoGuarded(ctx context.Context, repo config.Repository, changes changeSignal, trigger *repoTrigger, logger *slog.Logger, recorder *statusRecorder) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
 		}
 	}()
-	return runRepoLoop(ctx, d.gitFor(repo.Path), repo, trigger, d.hostname, logger, recorder)
+	runRepoLoop(ctx, d.gitFor(repo.Path), repo, changes, trigger, d.hostname, logger, recorder)
+	return nil
 }

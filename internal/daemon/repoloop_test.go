@@ -98,7 +98,7 @@ func TestRunRepoLoopDebouncesRapidChangesIntoOneCommit(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	// Give the watcher goroutine time to start and register its watches.
 	time.Sleep(100 * time.Millisecond)
@@ -156,7 +156,7 @@ func TestRunRepoLoopSetsIdlePhaseAfterASuccessfulCycle(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	time.Sleep(100 * time.Millisecond)
 	git.markDirty()
@@ -262,7 +262,7 @@ func TestRunRepoLoopCommitOnlyModeNeverTouchesARemote(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	time.Sleep(50 * time.Millisecond)
 	git.fakeGit.markDirty()
@@ -328,7 +328,7 @@ func TestRunRepoLoopAutoSelectsCommitOnlyWhenModeIsOmittedAndNoRemote(t *testing
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	time.Sleep(50 * time.Millisecond)
 	git.fakeGit.markDirty()
@@ -382,7 +382,7 @@ func TestRunRepoLoopDoesNotDowngradeExplicitSyncWithoutRemote(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	time.Sleep(50 * time.Millisecond)
 	git.fakeGit.markDirty()
@@ -483,7 +483,7 @@ func TestRunRepoLoopSkipsCycleWhileSaveLockIsHeldElsewhere(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	time.Sleep(50 * time.Millisecond)
 	git.markDirty()
@@ -570,7 +570,7 @@ func TestRunRepoLoopDoesNotHoldSaveLockDuringFetch(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	time.Sleep(50 * time.Millisecond)
 	git.fakeGit.markDirty()
@@ -655,7 +655,7 @@ func TestRunRepoLoopCommitsEvenWhenFetchFailsOffline(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	time.Sleep(50 * time.Millisecond)
 	git.fakeGit.markDirty()
@@ -721,7 +721,7 @@ func TestRunRepoLoopCommitsAfterFetchTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	time.Sleep(50 * time.Millisecond)
 	git.markDirty()
@@ -793,7 +793,7 @@ func TestRunRepoLoopReportsPushTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 	time.Sleep(50 * time.Millisecond)
 	git.markDirty()
 	if err := os.WriteFile(filepath.Join(dir, "a.md"), []byte("v0"), 0o644); err != nil {
@@ -840,7 +840,7 @@ func TestRunRepoLoopCancellationInterruptsFetch(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 	select {
 	case <-git.started:
 	case <-time.After(2 * time.Second):
@@ -896,7 +896,7 @@ func TestRunRepoLoopRecordsPushThatFinishesDuringShutdown(t *testing.T) {
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -1015,7 +1015,7 @@ func TestRunRepoLoopReleasesSaveLockAfterCommitPhasePanic(t *testing.T) {
 		defer func() {
 			panicked <- recover() // may deliver nil if no panic, so channel signals completion either way
 		}()
-		_ = runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder)
+		_ = runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder)
 	}()
 
 	time.Sleep(50 * time.Millisecond)
@@ -1080,7 +1080,7 @@ func TestRunRepoLoopRunsACycleWhenTriggered(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, trigger, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, trigger, "test-host", logger, recorder) }()
 
 	time.Sleep(50 * time.Millisecond)
 	git.markDirty()
@@ -1152,7 +1152,7 @@ func TestRunRepoLoopWithNothingToDoNeverAsksForTheSaveLock(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	waitFor(t, 2*time.Second, func() bool {
 		sf, err := LoadStatusFile(statusPath)
@@ -1221,7 +1221,7 @@ func TestRunRepoLoopPushesWhileTheSaveLockIsHeldElsewhere(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	select {
 	case <-pushed:
@@ -1273,8 +1273,12 @@ func TestRunRepoLoopPhaseIsIdleDuringPush(t *testing.T) {
 			if err != nil {
 				return
 			}
+			st, ok := sf.Repos[dir]
+			if !ok {
+				return // a cycle that had nothing to commit pushed first
+			}
 			select {
-			case observed <- sf.Repos[dir].Phase:
+			case observed <- st.Phase:
 			default:
 			}
 		},
@@ -1301,7 +1305,7 @@ func TestRunRepoLoopPhaseIsIdleDuringPush(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 
 	time.Sleep(50 * time.Millisecond)
 	git.fakeGit.markDirty()

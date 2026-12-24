@@ -10,7 +10,28 @@ import (
 	"time"
 
 	"github.com/kohii/gitloop/internal/config"
+	"github.com/kohii/gitloop/internal/treewatch"
 )
+
+// runWatchedLoop runs the loop the way the daemon does, beside a real watch of
+// repo.Path that feeds it. It returns what the watch returned.
+func runWatchedLoop(ctx context.Context, git GitClient, repo config.Repository, trigger *repoTrigger, hostname string, logger *slog.Logger, recorder *statusRecorder) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	changes := newChangeSignal()
+	watchDone := make(chan error, 1)
+	go func() {
+		watchDone <- treewatch.Watch(ctx, repo.Path, treewatch.Handler{
+			Ready:   func() {},
+			Changed: changes.notify,
+			Logger:  logger,
+		})
+	}()
+
+	runRepoLoop(ctx, git, repo, changes, trigger, hostname, logger, recorder)
+	return <-watchDone
+}
 
 // startWatchedRepo runs a commit-only loop over dir against git, with the
 // fetch interval out of the way so that only file events can start a cycle.
@@ -30,9 +51,13 @@ func startWatchedRepo(t *testing.T, git GitClient, dir string, settle, maxWait t
 		t.Fatalf("newStatusRecorder: %v", err)
 	}
 
+	// A watch may report changes made just before it started. Keep the ones the
+	// test made while setting dir up out of what it observes.
+	time.Sleep(200 * time.Millisecond)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runRepoLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
+	go func() { done <- runWatchedLoop(ctx, git, repo, nil, "test-host", logger, recorder) }()
 	time.Sleep(200 * time.Millisecond) // let the watch come up
 
 	stopped := false

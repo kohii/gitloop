@@ -127,3 +127,32 @@ func TestStatusCmdShowsBlockedReason(t *testing.T) {
 		t.Errorf("stdout missing blocked reason:\n%s", stdout.String())
 	}
 }
+
+func TestStatusCmdShowsWatchError(t *testing.T) {
+	dir := t.TempDir()
+	repoPath := filepath.Join(dir, "notes")
+	configPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(configPath, []byte("repositories:\n  - path: "+repoPath+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	statusPath := filepath.Join(dir, "status.json")
+	sf := &daemon.StatusFile{Repos: map[string]daemon.RepoStatus{
+		repoPath: {Path: repoPath, WatchError: "could not start the FSEvents stream"},
+	}}
+	if err := sf.Save(statusPath); err != nil {
+		t.Fatal(err)
+	}
+	origStatusPathFunc := statusPathFunc
+	statusPathFunc = func() (string, error) { return statusPath, nil }
+	defer func() { statusPathFunc = origStatusPathFunc }()
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status", "--config", configPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "WATCH_ERROR") || !strings.Contains(out, "could not start the FSEvents stream") {
+		t.Errorf("stdout does not say that the file watch is down:\n%s", out)
+	}
+}
