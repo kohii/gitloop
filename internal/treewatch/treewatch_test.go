@@ -183,7 +183,9 @@ func TestWatchReleasesItsDescriptors(t *testing.T) {
 func TestWatchFailsOnAMissingRoot(t *testing.T) {
 	for name, watch := range implementations {
 		t.Run(name, func(t *testing.T) {
-			err := watch(context.Background(), filepath.Join(t.TempDir(), "missing"), Handler{
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			err := watch(ctx, filepath.Join(t.TempDir(), "missing"), Handler{
 				Ready:   func() { t.Error("a watch on a missing directory reported being ready") },
 				Changed: func() {},
 				Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
