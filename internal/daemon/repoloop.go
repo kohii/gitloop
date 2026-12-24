@@ -22,14 +22,20 @@ import (
 // A nil trigger means this loop has no out-of-band source, which is how tests
 // that only exercise the timers run.
 func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, changes changeSignal, trigger *repoTrigger, hostname string, logger *slog.Logger, recorder *statusRecorder) {
-	repo = resolveRepositoryMode(git, repo, logger)
-
-	// A commit-only repository has no remote to talk to, so its cycle stops
-	// after the auto-commit phase.
-	syncsRemote := repo.SyncsRemote()
-	if !syncsRemote {
-		logger.Info("commit-only mode: this repository will not fetch, merge, or push")
+	// The repository may not be readable yet, as when it lives on a volume that
+	// is mounted after login, so an undecided mode is looked at again by every
+	// cycle.
+	modeDecided := false
+	decideMode := func() {
+		if modeDecided {
+			return
+		}
+		repo, modeDecided = resolveRepositoryMode(git, repo, logger)
+		if !repo.SyncsRemote() {
+			logger.Info("commit-only mode: this repository will not fetch, merge, or push")
+		}
 	}
+	decideMode()
 
 	var settleTimer, maxWaitTimer *time.Timer
 	defer stopTimer(settleTimer)
@@ -43,6 +49,10 @@ func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, cha
 
 	runCycle := func(trigger string) {
 		logger.Info("running sync cycle", "trigger", trigger)
+		decideMode()
+		// A commit-only repository has no remote to talk to, so its cycle
+		// stops after the auto-commit phase.
+		syncsRemote := repo.SyncsRemote()
 
 		// PreCheck + fetch are safe outside the save lock: they never write
 		// to the working tree (fetch only writes under .git/), and holding
@@ -277,24 +287,25 @@ func applyInterruptedCycleProgress(recorder *statusRecorder, repoPath string, re
 // the Git repository has no remotes. An explicit mode or workflow always wins:
 // in particular, mode: sync remains a loud choice when its configured remote
 // is missing or misspelled. A failure to inspect remotes is also not treated
-// as proof that there are none, so the existing sync-mode error remains visible.
-func resolveRepositoryMode(git GitClient, repo config.Repository, logger *slog.Logger) config.Repository {
+// as proof that there are none, so the existing sync-mode error remains visible;
+// decided is false then, meaning that asking again later may change the answer.
+func resolveRepositoryMode(git GitClient, repo config.Repository, logger *slog.Logger) (resolved config.Repository, decided bool) {
 	if repo.Mode == config.ModeCommitOnly || repo.ModeWasExplicitlySet() ||
 		repo.WorkflowWasExplicitlySet() || repo.IsCommittedSync() {
-		return repo
+		return repo, true
 	}
 
 	remotes, err := git.RemoteNames()
 	if err != nil {
 		logger.Warn("failed to inspect git remotes; keeping sync mode", "error", err)
-		return repo
+		return repo, false
 	}
 	if len(remotes) == 0 {
 		repo.Mode = config.ModeCommitOnly
 		repo.Workflow = config.WorkflowAutoCommitOnly
 		logger.Info("no git remotes configured; using commit-only mode")
 	}
-	return repo
+	return repo, true
 }
 
 func applyCycleResult(recorder *statusRecorder, repoPath string, result cycleResult, logger *slog.Logger) {

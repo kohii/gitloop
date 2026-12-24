@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -410,6 +411,58 @@ func TestRunRepoLoopDoesNotDowngradeExplicitSyncWithoutRemote(t *testing.T) {
 	}
 }
 
+// lateRepositoryFakeGit has no remote, but can't say so until the repository
+// becomes readable.
+type lateRepositoryFakeGit struct {
+	*noRemoteFakeGit
+	readable atomic.Bool
+}
+
+func (f *lateRepositoryFakeGit) RemoteNames() ([]string, error) {
+	if !f.readable.Load() {
+		return nil, fmt.Errorf("not a git repository")
+	}
+	return f.noRemoteFakeGit.RemoteNames()
+}
+
+// TestRunRepoLoopDecidesTheModeOnceTheRepositoryIsReadable covers a repository
+// that shows up after the daemon does, such as one on an external volume.
+// Settling for sync mode at startup would fail every later cycle on a remote
+// that does not exist.
+func TestRunRepoLoopDecidesTheModeOnceTheRepositoryIsReadable(t *testing.T) {
+	dir := t.TempDir()
+	statusPath := filepath.Join(t.TempDir(), "status.json")
+	cfg, err := config.Parse([]byte("repositories:\n  - path: " + dir + "\n"))
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+	repo := cfg.Repositories[0]
+	repo.FetchInterval = 20 * time.Millisecond
+
+	git := &lateRepositoryFakeGit{noRemoteFakeGit: &noRemoteFakeGit{fakeGit: &fakeGit{}}}
+	recorder, err := newStatusRecorder(statusPath)
+	if err != nil {
+		t.Fatalf("newStatusRecorder: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runRepoLoop(ctx, git, repo, nil, nil, "test-host", discardLogger(), recorder)
+	}()
+	defer func() { cancel(); <-done }()
+
+	waitFor(t, 2*time.Second, func() bool {
+		sf, err := LoadStatusFile(statusPath)
+		return err == nil && sf.Repos[dir].LastError != ""
+	})
+	git.readable.Store(true)
+	waitFor(t, 2*time.Second, func() bool {
+		sf, err := LoadStatusFile(statusPath)
+		return err == nil && sf.Repos[dir].LastError == "" && !sf.Repos[dir].LastSuccessfulSyncAt.IsZero()
+	})
+}
+
 func TestResolveRepositoryModePreservesExplicitWorkflowWithoutRemote(t *testing.T) {
 	tests := map[string]struct {
 		yaml         string
@@ -445,7 +498,7 @@ func TestResolveRepositoryModePreservesExplicitWorkflowWithoutRemote(t *testing.
 			if err != nil {
 				t.Fatalf("config.Parse: %v", err)
 			}
-			repo := resolveRepositoryMode(&noRemoteFakeGit{fakeGit: &fakeGit{}}, cfg.Repositories[0], logger)
+			repo, _ := resolveRepositoryMode(&noRemoteFakeGit{fakeGit: &fakeGit{}}, cfg.Repositories[0], logger)
 			if repo.Mode != tt.wantMode || repo.Workflow != tt.wantWorkflow {
 				t.Errorf("resolved workflow = (%q, %q), want (%q, %q)", repo.Mode, repo.Workflow, tt.wantMode, tt.wantWorkflow)
 			}
