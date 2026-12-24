@@ -47,7 +47,6 @@ import "C"
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"runtime/cgo"
 	"time"
@@ -67,8 +66,6 @@ const (
 		C.kFSEventStreamEventFlagKernelDropped)
 	rootChanged = uint32(C.kFSEventStreamEventFlagRootChanged)
 )
-
-var errRootMoved = errors.New("the watched directory was moved, replaced, or deleted")
 
 // Watch reports changes below root. See the package documentation for its
 // contract.

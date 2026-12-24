@@ -1,7 +1,6 @@
 package treewatch
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -61,23 +60,6 @@ func TestWatchFollowsHoweverTheRootIsSpelled(t *testing.T) {
 			r.expectChange("an edit")
 			r.stop()
 		})
-	}
-}
-
-func TestWatchFailsWhenTheRootMoves(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "repo")
-	write(t, root, "a.md")
-	r := startWatch(t, Watch, root)
-	if err := os.Rename(root, root+".old"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-r.done:
-		if !errors.Is(err, errRootMoved) {
-			t.Errorf("watch returned %v, want errRootMoved", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("watch kept running after its root was moved away")
 	}
 }
 

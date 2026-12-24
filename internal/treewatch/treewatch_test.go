@@ -2,6 +2,7 @@ package treewatch
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -191,6 +192,35 @@ func TestWatchFailsOnAMissingRoot(t *testing.T) {
 				t.Error("watching a missing directory returned nil, want an error")
 			}
 		})
+	}
+}
+
+// TestWatchFailsWhenTheRootGoesAway keeps a watch from staying up on a
+// directory that is no longer the repository, where it would report nothing.
+func TestWatchFailsWhenTheRootGoesAway(t *testing.T) {
+	waysToGo := map[string]func(root string) error{
+		"renamed": func(root string) error { return os.Rename(root, root+".old") },
+		"deleted": os.RemoveAll,
+	}
+	for name, watch := range implementations {
+		for how, goAway := range waysToGo {
+			t.Run(name+" "+how, func(t *testing.T) {
+				root := filepath.Join(t.TempDir(), "repo")
+				write(t, root, "a.md")
+				r := startWatch(t, watch, root)
+				if err := goAway(root); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-r.done:
+					if !errors.Is(err, errRootMoved) {
+						t.Errorf("watch returned %v, want errRootMoved", err)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("watch kept running without its root")
+				}
+			})
+		}
 	}
 }
 

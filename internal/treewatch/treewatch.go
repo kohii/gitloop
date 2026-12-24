@@ -14,6 +14,7 @@
 package treewatch
 
 import (
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -32,6 +33,8 @@ type Handler struct {
 	Changed func()
 	Logger  *slog.Logger
 }
+
+var errRootMoved = errors.New("the watched directory was moved, replaced, or deleted")
 
 // insideGitDir reports whether path is a .git entry or lies under one, at any
 // depth below root. The part of path above root doesn't count.

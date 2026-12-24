@@ -37,6 +37,9 @@ func watchFSNotify(ctx context.Context, root string, h Handler) error {
 			if !ok {
 				return errors.New("watcher events channel closed unexpectedly")
 			}
+			if event.Name == root && (event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename)) {
+				return fmt.Errorf("watching %s: %w", root, errRootMoved)
+			}
 			if insideGitDir(root, event.Name) {
 				continue
 			}

@@ -77,8 +77,9 @@ FSEvents differs from fsnotify in ways the binding has to absorb:
 - It may merge or drop events and say only that it did. That counts as a
   change: a cycle that finds nothing costs little, a missed edit waits for the
   next interval.
-- It watches a path, not a directory. When the root is moved or replaced the
-  watch ends with an error, and the retry resolves the path again.
+- It watches a path rather than a directory, and says nothing about the root
+  being moved or replaced unless asked. The watch asks, ends with an error when
+  it happens, and the retry resolves the path again.
 
 **The watch is an accelerator, not a precondition.** It runs in its own
 goroutine per repository (`fileWatch`), next to `runRepoLoop`, and the two
