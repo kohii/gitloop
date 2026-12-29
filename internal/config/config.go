@@ -221,7 +221,7 @@ type rawIncludeConfig struct {
 
 type rawRepository struct {
 	Path          string       `yaml:"path"`
-	Hosts         *[]string    `yaml:"hosts"`
+	Hosts         yaml.Node    `yaml:"hosts"`
 	Settle        string       `yaml:"settle"`
 	MaxWait       string       `yaml:"max_wait"`
 	FetchInterval string       `yaml:"fetch_interval"`
@@ -431,17 +431,22 @@ func resolveConfig(raw rawConfig, host string) (*Config, error) {
 	return &Config{Repositories: repos, Defaults: defaults}, nil
 }
 
-// appliesToHost reports whether a repository's hosts list, nil when omitted,
-// includes host.
-func appliesToHost(hosts *[]string, host string) (bool, error) {
-	if hosts == nil {
+// appliesToHost reports whether a repository's hosts list includes host. It
+// takes the YAML node because "hosts:" with no value must be an error, and
+// decoding into a slice would make it look omitted.
+func appliesToHost(hosts yaml.Node, host string) (bool, error) {
+	if hosts.IsZero() {
 		return true, nil
 	}
-	if len(*hosts) == 0 {
+	var names []string
+	if err := hosts.Decode(&names); err != nil {
+		return false, fmt.Errorf("hosts: %w", err)
+	}
+	if len(names) == 0 {
 		return false, fmt.Errorf("hosts must not be empty; omit it to use the repository on every machine")
 	}
 	applies := false
-	for _, name := range *hosts {
+	for _, name := range names {
 		if name == "" {
 			return false, fmt.Errorf("hosts must not contain an empty name")
 		}

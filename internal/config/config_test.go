@@ -795,6 +795,14 @@ func TestHostsRejectsMistakes(t *testing.T) {
 			"repositories:\n  - path: /a\n    hosts: []\n",
 			"hosts",
 		},
+		"no value": {
+			"repositories:\n  - path: /a\n    hosts:\n",
+			"hosts",
+		},
+		"not a list": {
+			"repositories:\n  - path: /a\n    hosts: here\n",
+			"hosts",
+		},
 		"empty name": {
 			"repositories:\n  - path: /a\n    hosts: [\"\"]\n",
 			"hosts",
