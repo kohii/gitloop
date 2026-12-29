@@ -50,6 +50,21 @@ allowed. Include files may contain only `repositories`, and the main file's
 `defaults` apply to their entries as well. The main config is ignored if a
 pattern matches it.
 
+To share one config between machines, give a repository `hosts`. Only the
+machines listed there watch it; without `hosts`, every machine does:
+
+```yaml
+repositories:
+  - path: ~/notes
+  - path: ~/dev/journal
+    hosts: [macbook-air, mac-mini]
+```
+
+Names are compared with the output of `hostname -s`, ignoring case. The same
+path may appear more than once if no machine matches more than one of the
+entries. gitloop validates every entry on every machine, and refuses to start
+on a machine where none applies.
+
 A fuller example, overriding some settings per repository and some via the
 shared `defaults` block:
 

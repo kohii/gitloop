@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -740,5 +741,101 @@ func TestParseRejectsDuplicateRepositoryPaths(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "already configured") {
 		t.Errorf("Parse error = %q, want it to explain the duplicate", err)
+	}
+}
+
+const hostsConfig = `
+repositories:
+  - path: /everywhere
+  - path: /replica
+    hosts: [laptop, desktop]
+    fetch_interval: 1h
+  - path: /replica
+    hosts: [server]
+    mode: commit-only
+`
+
+func TestHostsSelectRepositoriesForThisMachine(t *testing.T) {
+	tests := []struct {
+		host string
+		want []string
+	}{
+		{"laptop", []string{"/everywhere sync", "/replica sync"}},
+		{"Desktop.local", []string{"/everywhere sync", "/replica sync"}},
+		{"server", []string{"/everywhere sync", "/replica commit-only"}},
+		{"other", []string{"/everywhere sync"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.host, func(t *testing.T) {
+			raw, err := decodeConfig([]byte(hostsConfig))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := resolveConfig(raw, tt.host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, repo := range cfg.Repositories {
+				got = append(got, repo.Path+" "+string(repo.Mode))
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("repositories = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHostsRejectsMistakes(t *testing.T) {
+	tests := map[string]struct {
+		yaml    string
+		wantErr string
+	}{
+		"empty list": {
+			"repositories:\n  - path: /a\n    hosts: []\n",
+			"hosts",
+		},
+		"empty name": {
+			"repositories:\n  - path: /a\n    hosts: [\"\"]\n",
+			"hosts",
+		},
+		"no repository left": {
+			"repositories:\n  - path: /a\n    hosts: [elsewhere]\n",
+			`"here"`,
+		},
+		"invalid entry for another machine": {
+			"repositories:\n  - path: /a\n  - path: /b\n    hosts: [elsewhere]\n    mode: nope\n",
+			"repositories[1]",
+		},
+		"duplicate on this machine": {
+			"repositories:\n  - path: /a\n  - path: /a\n    hosts: [here]\n",
+			"already configured",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			raw, err := decodeConfig([]byte(tt.yaml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = resolveConfig(raw, "here")
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %v, want it to mention %s", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestParseMatchesHostsAgainstTheRealHostname(t *testing.T) {
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Parse([]byte("repositories:\n  - path: /a\n    hosts: [" + host + "]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Repositories) != 1 {
+		t.Errorf("repositories = %v, want the one for %s", cfg.Repositories, host)
 	}
 }

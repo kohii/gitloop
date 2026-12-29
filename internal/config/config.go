@@ -221,6 +221,7 @@ type rawIncludeConfig struct {
 
 type rawRepository struct {
 	Path          string       `yaml:"path"`
+	Hosts         *[]string    `yaml:"hosts"`
 	Settle        string       `yaml:"settle"`
 	MaxWait       string       `yaml:"max_wait"`
 	FetchInterval string       `yaml:"fetch_interval"`
@@ -278,7 +279,7 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	raw.Repositories = append(raw.Repositories, included...)
-	return resolveConfig(raw)
+	return resolveForThisMachine(raw)
 }
 
 // Parse parses config file contents already read into memory. It is
@@ -292,7 +293,7 @@ func Parse(data []byte) (*Config, error) {
 	if len(raw.Includes) != 0 {
 		return nil, fmt.Errorf("config: includes require a config file path; use Load instead of Parse")
 	}
-	return resolveConfig(raw)
+	return resolveForThisMachine(raw)
 }
 
 func decodeConfig(data []byte) (rawConfig, error) {
@@ -377,7 +378,18 @@ func loadIncludedRepositories(configPath string, patterns []string) ([]rawReposi
 	return repositories, nil
 }
 
-func resolveConfig(raw rawConfig) (*Config, error) {
+func resolveForThisMachine(raw rawConfig) (*Config, error) {
+	host, err := os.Hostname()
+	if err != nil {
+		return nil, fmt.Errorf("config: resolving the hostname: %w", err)
+	}
+	return resolveConfig(raw, host)
+}
+
+// resolveConfig keeps the repositories that apply to host. Entries for other
+// machines are still validated, so a mistake in a shared config shows up on
+// the machine where it is edited.
+func resolveConfig(raw rawConfig, host string) (*Config, error) {
 	if len(raw.Repositories) == 0 {
 		return nil, fmt.Errorf("config: at least one repository is required")
 	}
@@ -398,6 +410,13 @@ func resolveConfig(raw rawConfig) (*Config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("config: repositories[%d]: %w", i, err)
 		}
+		applies, err := appliesToHost(rr.Hosts, host)
+		if err != nil {
+			return nil, fmt.Errorf("config: repositories[%d]: %w", i, err)
+		}
+		if !applies {
+			continue
+		}
 		if first, dup := seen[repo.Path]; dup {
 			return nil, fmt.Errorf("config: repositories[%d]: path %s is already configured by repositories[%d]", i, repo.Path, first)
 		}
@@ -405,7 +424,39 @@ func resolveConfig(raw rawConfig) (*Config, error) {
 		repos = append(repos, repo)
 	}
 
+	if len(repos) == 0 {
+		return nil, fmt.Errorf("config: no repository applies to this machine (hostname %q)", shortHostname(host))
+	}
+
 	return &Config{Repositories: repos, Defaults: defaults}, nil
+}
+
+// appliesToHost reports whether a repository's hosts list, nil when omitted,
+// includes host.
+func appliesToHost(hosts *[]string, host string) (bool, error) {
+	if hosts == nil {
+		return true, nil
+	}
+	if len(*hosts) == 0 {
+		return false, fmt.Errorf("hosts must not be empty; omit it to use the repository on every machine")
+	}
+	applies := false
+	for _, name := range *hosts {
+		if name == "" {
+			return false, fmt.Errorf("hosts must not contain an empty name")
+		}
+		if strings.EqualFold(shortHostname(name), shortHostname(host)) {
+			applies = true
+		}
+	}
+	return applies, nil
+}
+
+// shortHostname drops the domain, which on macOS changes with the network
+// (".local", ".lan", or none).
+func shortHostname(host string) string {
+	short, _, _ := strings.Cut(host, ".")
+	return short
 }
 
 func resolveDefaults(raw rawDefaults) (Defaults, error) {
