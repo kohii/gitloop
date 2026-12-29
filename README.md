@@ -87,11 +87,14 @@ repositories:
       interval: 1m
 ```
 
+To keep a checkout up to date without ever pushing from it, use
+[`pull-only`](#pull-only-repositories).
+
 The other workflow types correspond to the legacy `mode` values:
 `auto-commit-sync` is used when a remote-backed sync is selected and
 `auto-commit-only` is the local auto-commit behavior. `mode: committed-sync`
-is also accepted as a legacy alias. A nested `workflow` cannot be combined
-with `mode`.
+is also accepted as a legacy alias; `pull-only` has none. A nested `workflow`
+cannot be combined with `mode`.
 Workflow-specific fields that do not apply to the selected type are rejected
 at startup.
 
@@ -217,8 +220,8 @@ PATH                PHASE  LAST_COMMIT                LAST_PUSH                 
 keeps retrying it, and until it is back, changes are picked up by the periodic
 cycle (`fetch_interval`) and `gitloop sync` instead of right after an edit.
 
-The `BLOCKED` column reports why a committed-sync repository is waiting,
-such as `dirty-working-tree` or `diverged-history`.
+The `BLOCKED` column reports why a committed-sync or pull-only repository is
+waiting, such as `dirty-working-tree` or `diverged-history`.
 
 ## Sync behavior
 
@@ -316,6 +319,34 @@ which does not produce a watched working-tree event. If another process writes
 the checkout concurrently, configure `save_lock_path` and have that process
 hold the same advisory lock; without it, Git's own overwrite checks are the
 final guard but there is no coordination handshake.
+
+### Pull-only repositories
+
+`workflow.type: pull-only` fast-forwards a checkout as its remote advances and
+leaves pushing to you:
+
+```yaml
+repositories:
+  - path: ~/dev/project
+    workflow:
+      type: pull-only
+      branch: main
+      interval: 5m
+```
+
+It takes the same settings and follows the same rules as `committed-sync`,
+except that it never pushes and `branch` is required. A branch that is only
+ahead is a normal state, not an error, and `gitloop status` shows `LAST_PUSH`
+as `n/a`.
+
+gitloop pulls only while `branch` is checked out. On any other branch, or a
+detached HEAD, it leaves the checkout alone and reports it in `LAST_ERROR`.
+
+A fast-forward runs the repository's `post-merge` hook in the daemon's
+environment, where `PATH` is minimal under launchd. Git ignores the hook's exit
+status, so a failing hook appears neither in `gitloop status` nor in the log.
+The repository doesn't sync again until the hook has finished, including any
+process it started that still holds its output.
 
 ## Conflict resolution
 

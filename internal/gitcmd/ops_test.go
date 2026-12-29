@@ -244,27 +244,32 @@ func TestMergeFFRefusesToOverwriteLocalChanges(t *testing.T) {
 }
 
 // TestMergeFFIgnoresConfiguredAutostash guards the refusal above against a
-// user's own git config. With merge.autostash left on, git stashes, fast-
-// forwards, fails to unstash, and still exits 0 — handing a daemon a
-// "successful" merge whose working tree is full of conflict markers. The
-// suppression has to work on gits predating `--no-autostash` too, which is
-// why MergeFF spells it as a `-c` override.
+// user's own git config. With autostash left on, git stashes, fast-forwards,
+// fails to unstash, and still exits 0 — handing a daemon a "successful" merge
+// whose working tree is full of conflict markers.
 func TestMergeFFIgnoresConfiguredAutostash(t *testing.T) {
 	requireGit(t)
 
-	dir := t.TempDir()
-	r := behindRepo(t, dir, "a.md")
-	runIn(t, dir, "config", "merge.autostash", "true")
-	writeFile(t, dir, "a.md", "uncommitted\n")
+	for key, value := range map[string]string{
+		"merge.autostash":          "true",
+		"branch.main.mergeOptions": "--autostash",
+	} {
+		t.Run(key, func(t *testing.T) {
+			dir := t.TempDir()
+			r := behindRepo(t, dir, "a.md")
+			runIn(t, dir, "config", key, value)
+			writeFile(t, dir, "a.md", "uncommitted\n")
 
-	if err := r.MergeFF("upstream"); err == nil {
-		t.Fatal("MergeFF() = nil, want the refusal to survive merge.autostash")
-	}
-	if got := readFile(t, dir, "a.md"); got != "uncommitted\n" {
-		t.Errorf("a.md = %q, want the uncommitted content left alone", got)
-	}
-	if got := strings.TrimSpace(runOut(t, dir, "stash", "list")); got != "" {
-		t.Errorf("stash list = %q, want no stash entry left behind", got)
+			if err := r.MergeFF("upstream"); err == nil {
+				t.Fatalf("MergeFF() = nil, want the refusal to survive %s", key)
+			}
+			if got := readFile(t, dir, "a.md"); got != "uncommitted\n" {
+				t.Errorf("a.md = %q, want the uncommitted content left alone", got)
+			}
+			if got := strings.TrimSpace(runOut(t, dir, "stash", "list")); got != "" {
+				t.Errorf("stash list = %q, want no stash entry left behind", got)
+			}
+		})
 	}
 }
 

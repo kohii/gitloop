@@ -40,9 +40,8 @@ func (r *Runner) Commit(message string) error {
 // where nothing is wrong.
 //
 // Nothing here wants the file: gitloop never reads FETCH_HEAD, and compares
-// against the upstream ref by name (see RevListLeftRightCount). Unlike
-// merge.autoStash in MergeFF this has no config spelling, so it is the one
-// place gitloop requires a particular git: 2.29 (2020-10) or newer.
+// against the upstream ref by name (see RevListLeftRightCount). The flag sets
+// the oldest git gitloop runs on: 2.29 (2020-10).
 func (r *Runner) Fetch(ctx context.Context, remote string) error {
 	_, err := r.runRemote(ctx, "fetch", "--no-write-fetch-head", remote)
 	return err
@@ -102,16 +101,14 @@ func parseLeftRightCount(output string) (ahead, behind int, err error) {
 // fast-forward over a dirty working tree without risking it, because git
 // checks every path before it writes any of them.
 //
-// Overriding merge.autoStash is what keeps that refusal intact. A user's
-// `merge.autostash = true` would otherwise turn it into a stash, a
-// fast-forward, and a failed unstash that exits 0 while leaving conflict
-// markers in the working tree and a stash entry behind — a silent success as
-// far as a daemon can tell. The override is spelled as `-c` rather than
-// `--no-autostash` because the flag only exists in git 2.27 and later, where
-// the config key it suppresses does too: older gits ignore the unknown key
-// and have no autostash to suppress, so one form works everywhere.
+// --no-autostash is what keeps that refusal intact. A user's
+// `merge.autostash = true` or `branch.<name>.mergeOptions = --autostash` would
+// otherwise turn it into a stash, a fast-forward, and a failed unstash that
+// exits 0 while leaving conflict markers in the working tree and a stash entry
+// behind — a silent success as far as a daemon can tell. Only the flag
+// overrides both: mergeOptions wins over `-c merge.autoStash=false`.
 func (r *Runner) MergeFF(upstream string) error {
-	_, err := r.run("-c", "merge.autoStash=false", "merge", "--ff-only", upstream)
+	_, err := r.run("merge", "--ff-only", "--no-autostash", upstream)
 	return err
 }
 

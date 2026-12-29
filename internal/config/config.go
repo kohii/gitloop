@@ -39,7 +39,14 @@ const (
 	WorkflowAutoCommitSync WorkflowType = "auto-commit-sync"
 	WorkflowAutoCommitOnly WorkflowType = "auto-commit-only"
 	WorkflowCommittedSync  WorkflowType = "committed-sync"
+	// WorkflowPullOnly fast-forwards the checkout to its upstream and never
+	// commits, merges, or pushes.
+	WorkflowPullOnly WorkflowType = "pull-only"
 )
+
+func (w WorkflowType) autoCommits() bool {
+	return w == WorkflowAutoCommitSync || w == WorkflowAutoCommitOnly
+}
 
 // DefaultRemoteTimeout bounds each individual fetch or push when no explicit
 // timeout is configured.
@@ -122,6 +129,7 @@ type Repository struct {
 	RemoteTimeout time.Duration
 	// Mode is the legacy workflow selector. Under ModeCommitOnly, Remote and
 	// Branch are unused; ModeCommittedSync uses them without auto-committing.
+	// It is empty under WorkflowPullOnly, which has no legacy equivalent.
 	Mode Mode
 	// Workflow is the explicit workflow contract. It is populated for parsed
 	// configurations and may be left empty on hand-built repositories, in
@@ -163,26 +171,27 @@ func (r Repository) WorkflowWasExplicitlySet() bool {
 	return r.workflowExplicit
 }
 
-// SyncsRemote reports whether this repository fetches, integrates, and
-// pushes after its local phase. Every mode but ModeCommitOnly does,
-// including the zero value — Parse always fills Mode in, so an empty Mode
-// means a hand-built Repository, and a forgotten field shouldn't silently
-// disable someone's sync.
+// SyncsRemote reports whether this repository fetches and integrates from its
+// remote. A hand-built Repository with neither Workflow nor Mode set does, so
+// that a forgotten field doesn't silently disable someone's sync.
 func (r Repository) SyncsRemote() bool {
 	return r.effectiveWorkflow() != WorkflowAutoCommitOnly
 }
 
 // AutoCommits reports whether a cycle may stage and create a commit from the
-// working tree. Committed-sync repositories leave all working-tree and index
-// changes under the user's control.
+// working tree.
 func (r Repository) AutoCommits() bool {
-	return r.effectiveWorkflow() != WorkflowCommittedSync
+	return r.effectiveWorkflow().autoCommits()
 }
 
-// IsCommittedSync reports whether this repository transports only commits
-// that were created by a human or another external process.
-func (r Repository) IsCommittedSync() bool {
-	return r.effectiveWorkflow() == WorkflowCommittedSync
+// Pushes reports whether a cycle may update the remote.
+func (r Repository) Pushes() bool {
+	switch r.effectiveWorkflow() {
+	case WorkflowAutoCommitSync, WorkflowCommittedSync:
+		return true
+	default:
+		return false
+	}
 }
 
 func (r Repository) effectiveWorkflow() WorkflowType {
@@ -510,7 +519,7 @@ func resolveRepository(raw rawRepository, defaults Defaults) (Repository, error)
 	if err != nil {
 		return Repository{}, err
 	}
-	if repo.IsCommittedSync() && raw.Workflow == nil {
+	if !repo.AutoCommits() && raw.Workflow == nil {
 		if err := validateCommittedSyncLegacyFields(raw); err != nil {
 			return Repository{}, err
 		}
@@ -536,6 +545,13 @@ func resolveRepository(raw rawRepository, defaults Defaults) (Repository, error)
 			repo.Mode = ModeCommitOnly
 		case WorkflowCommittedSync:
 			repo.Mode = ModeCommittedSync
+		case WorkflowPullOnly:
+			// "Whatever is checked out" would move a detached HEAD, and fail on
+			// a local branch that has no upstream yet.
+			if repo.Branch == "" {
+				return Repository{}, fmt.Errorf("workflow.type %q requires branch", workflow)
+			}
+			repo.Mode = ""
 		}
 	}
 
@@ -556,10 +572,10 @@ func workflowForMode(mode Mode) WorkflowType {
 func parseWorkflow(raw string) (WorkflowType, error) {
 	w := WorkflowType(raw)
 	switch w {
-	case WorkflowAutoCommitSync, WorkflowAutoCommitOnly, WorkflowCommittedSync:
+	case WorkflowAutoCommitSync, WorkflowAutoCommitOnly, WorkflowCommittedSync, WorkflowPullOnly:
 		return w, nil
 	default:
-		return "", fmt.Errorf("workflow.type: unknown value %q (want %q, %q, or %q)", raw, WorkflowAutoCommitSync, WorkflowAutoCommitOnly, WorkflowCommittedSync)
+		return "", fmt.Errorf("workflow.type: unknown value %q (want %q, %q, %q, or %q)", raw, WorkflowAutoCommitSync, WorkflowAutoCommitOnly, WorkflowCommittedSync, WorkflowPullOnly)
 	}
 }
 
@@ -580,7 +596,7 @@ func applyWorkflow(repo Repository, raw rawRepository, wf *rawWorkflow, workflow
 			return Repository{}, fmt.Errorf("workflow.type %q does not accept remote, branch, remote_timeout, or on_conflict", workflow)
 		}
 	}
-	if workflow == WorkflowCommittedSync && (raw.Settle != "" || raw.MaxWait != "" || raw.OnConflict != "" || wf.Settle != "" || wf.MaxWait != "" || wf.OnConflict != "") {
+	if !workflow.autoCommits() && (raw.Settle != "" || raw.MaxWait != "" || raw.OnConflict != "" || wf.Settle != "" || wf.MaxWait != "" || wf.OnConflict != "") {
 		return Repository{}, fmt.Errorf("workflow.type %q does not accept settle, max_wait, or on_conflict", workflow)
 	}
 

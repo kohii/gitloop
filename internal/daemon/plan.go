@@ -1,6 +1,9 @@
 package daemon
 
-import "github.com/kohii/gitloop/internal/statemachine"
+import (
+	"github.com/kohii/gitloop/internal/config"
+	"github.com/kohii/gitloop/internal/statemachine"
+)
 
 // cycleObservation is one read-only look at a repository, taken after the
 // fetch and before the cycle decides whether it needs the save lock.
@@ -71,11 +74,11 @@ type cyclePlan struct {
 // snapshot is the whole answer — the cycle acts on it and stops. A change
 // arriving just after an observation raises a file watcher event or waits for
 // the next tick, so it belongs to the next cycle.
-func planCycle(autoCommits bool, obs cycleObservation) cyclePlan {
+func planCycle(repo config.Repository, obs cycleObservation) cyclePlan {
+	autoCommits := repo.AutoCommits()
+
 	// Without fresh upstream data there is nothing to classify against, so
 	// the only work still worth doing is preserving local edits as a commit.
-	// A committed-sync repository never gets here: it has no auto-commit to
-	// fall back on, and its caller reports the failed fetch instead.
 	if obs.Upstream == nil {
 		return mutateIf(autoCommits && obs.Dirty)
 	}
@@ -85,10 +88,11 @@ func planCycle(autoCommits bool, obs cycleObservation) cyclePlan {
 		return mutateIf(autoCommits && obs.Dirty)
 
 	case statemachine.Ahead:
-		// A dirty tree still has to be committed first under auto-commit; a
-		// committed-sync repository leaves it alone and pushes what exists.
 		if autoCommits && obs.Dirty {
 			return cyclePlan{Intent: intentMutate}
+		}
+		if !repo.Pushes() {
+			return cyclePlan{Intent: intentNothingToDo}
 		}
 		return cyclePlan{Intent: intentPush}
 
