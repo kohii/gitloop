@@ -79,8 +79,6 @@ func planCycle(repo config.Repository, obs cycleObservation) cyclePlan {
 
 	// Without fresh upstream data there is nothing to classify against, so
 	// the only work still worth doing is preserving local edits as a commit.
-	// A repository that doesn't auto-commit never gets here: its caller
-	// reports the failed fetch instead.
 	if obs.Upstream == nil {
 		return mutateIf(autoCommits && obs.Dirty)
 	}
@@ -90,8 +88,6 @@ func planCycle(repo config.Repository, obs cycleObservation) cyclePlan {
 		return mutateIf(autoCommits && obs.Dirty)
 
 	case statemachine.Ahead:
-		// A dirty tree still has to be committed first under auto-commit; a
-		// committed-sync repository leaves it alone and pushes what exists.
 		if autoCommits && obs.Dirty {
 			return cyclePlan{Intent: intentMutate}
 		}

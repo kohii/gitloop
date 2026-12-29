@@ -100,9 +100,9 @@ func TestRunFastForwardPhasePushesExistingCommitsWithDirtyTree(t *testing.T) {
 	}
 }
 
-// TestRunFastForwardPhaseLeavesCommitsUnpushedUnderPullOnly covers the commit
-// that lands after the cycle observed the branch as behind: this phase then
-// classifies it as ahead, past planCycle's own check.
+// TestRunFastForwardPhaseLeavesCommitsUnpushedUnderPullOnly covers a branch
+// planCycle saw as behind that is ahead by the time this phase runs, as when
+// the user pulls and commits while the cycle waits for the save lock.
 func TestRunFastForwardPhaseLeavesCommitsUnpushedUnderPullOnly(t *testing.T) {
 	git := &committedSyncFakeGit{fakeGit: &fakeGit{}, ahead: 1, behind: 0}
 	repo := committedSyncRepo()

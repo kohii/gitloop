@@ -110,6 +110,9 @@ divergence before gitloop can transport the resulting commits.
 push. It is a workflow rather than a `push: false` setting because a workflow
 names a contract: the setting would need a meaning, or a rejection, under every
 other workflow, and `committed-sync` without a push would no longer sync.
+Its `branch` is required: following whatever is checked out would move a
+detached HEAD to the remote's default branch, and fail on every local branch
+not published yet.
 
 ### Remote command lifetime
 
@@ -153,9 +156,8 @@ classifies the branch against the upstream ref by name
 suppressing the file costs nothing and leaves the remote-tracking refs
 updated just the same.
 
-Unlike the `merge.autoStash` override below, this one can't be a `-c` setting
-— git has the flag and no config key for it — so it is the one place gitloop
-requires a particular git: 2.29 (2020-10) or newer.
+Git has no config key for this, only the flag, which is what sets the oldest
+git gitloop runs on: 2.29 (2020-10).
 
 ### Why git decides whether a fast-forward is safe
 
@@ -186,14 +188,15 @@ tree earns `blocked_reason: dirty-working-tree`, and anything else keeps the
 raw git error. That is a labeling decision, not a safety one, so it needs no
 parsing of git's localizable message.
 
-`MergeFF` runs with `-c merge.autoStash=false` to keep that refusal from being
+`MergeFF` runs with `--no-autostash` to keep that refusal from being
 reinterpreted by the user's own git config. Under `merge.autostash = true`, git
 stashes the conflicting changes, fast-forwards, fails to reapply them, and
 **exits 0** — handing the daemon a successful merge whose working tree holds
 conflict markers and whose stash holds the user's work. No `MERGE_HEAD` is
 written, so `PreCheck` would not catch it on the next cycle either. The
-override is spelled as config rather than as the equivalent `--no-autostash`
-flag so that it names exactly the user setting it neutralizes.
+override is the flag rather than `-c merge.autoStash=false` because
+`branch.<name>.mergeOptions` can also ask for autostash, and wins over the
+config key.
 
 The one thing neither gitloop nor git guards: a locally-kept file matched by
 `.gitignore` is silently overwritten if upstream starts tracking that path.

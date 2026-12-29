@@ -26,8 +26,8 @@ type cycleResult struct {
 	Conflict bool
 	// BlockedReason is a stable status-facing reason for a deliberate
 	// refusal, such as a dirty working tree behind upstream or divergent
-	// histories. It is intentionally separate from Err so callers
-	// can display a concise actionable status while retaining the full error.
+	// histories. It is intentionally separate from Err so callers can display a
+	// concise actionable status while retaining the full error.
 	BlockedReason string
 	Err           error
 }
@@ -248,6 +248,7 @@ func runIntegratePhase(git GitClient, repo config.Repository, hostname string, l
 // never stages or creates a commit and never merges divergent histories. A
 // push is safe with a dirty working tree because it changes the remote ref,
 // not the checkout, and a fast-forward is left to git to accept or refuse.
+// When needPush is true, the caller should push once the save lock is released.
 //
 // The caller holds the configured save lock. With save-lock coordination
 // disabled, git's own overwrite checks remain the guard, but external

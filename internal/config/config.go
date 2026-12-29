@@ -40,7 +40,7 @@ const (
 	WorkflowAutoCommitOnly WorkflowType = "auto-commit-only"
 	WorkflowCommittedSync  WorkflowType = "committed-sync"
 	// WorkflowPullOnly fast-forwards the checkout to its upstream and never
-	// commits, merges, or pushes. It has no legacy mode equivalent.
+	// commits, merges, or pushes.
 	WorkflowPullOnly WorkflowType = "pull-only"
 )
 
@@ -129,11 +129,11 @@ type Repository struct {
 	RemoteTimeout time.Duration
 	// Mode is the legacy workflow selector. Under ModeCommitOnly, Remote and
 	// Branch are unused; ModeCommittedSync uses them without auto-committing.
+	// It is empty under WorkflowPullOnly, which has no legacy equivalent.
 	Mode Mode
 	// Workflow is the explicit workflow contract. It is populated for parsed
 	// configurations and may be left empty on hand-built repositories, in
 	// which case Mode determines the behavior for backwards compatibility.
-	// Mode is empty under WorkflowPullOnly.
 	Workflow WorkflowType
 	// Remote is the git remote name to fetch from and push to.
 	Remote string
@@ -172,17 +172,14 @@ func (r Repository) WorkflowWasExplicitlySet() bool {
 }
 
 // SyncsRemote reports whether this repository fetches and integrates from its
-// remote. Every mode but ModeCommitOnly does, including the zero value — Parse
-// fills in Mode or Workflow, so an empty Mode without a Workflow means a
-// hand-built Repository, and a forgotten field shouldn't silently disable
-// someone's sync.
+// remote. A hand-built Repository with neither Workflow nor Mode set does, so
+// that a forgotten field doesn't silently disable someone's sync.
 func (r Repository) SyncsRemote() bool {
 	return r.effectiveWorkflow() != WorkflowAutoCommitOnly
 }
 
 // AutoCommits reports whether a cycle may stage and create a commit from the
-// working tree. Repositories that don't auto-commit leave all working-tree and
-// index changes under the user's control.
+// working tree.
 func (r Repository) AutoCommits() bool {
 	return r.effectiveWorkflow().autoCommits()
 }
@@ -549,6 +546,11 @@ func resolveRepository(raw rawRepository, defaults Defaults) (Repository, error)
 		case WorkflowCommittedSync:
 			repo.Mode = ModeCommittedSync
 		case WorkflowPullOnly:
+			// "Whatever is checked out" would move a detached HEAD, and fail on
+			// a local branch that has no upstream yet.
+			if repo.Branch == "" {
+				return Repository{}, fmt.Errorf("workflow.type %q requires branch", workflow)
+			}
 			repo.Mode = ""
 		}
 	}

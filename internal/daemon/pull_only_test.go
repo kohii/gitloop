@@ -48,15 +48,13 @@ func newPullOnlyFixture(t *testing.T) pullOnlyFixture {
 	return f
 }
 
-// advanceUpstream has the other clone push a commit that sets name to content.
 func (f pullOnlyFixture) advanceUpstream(t *testing.T, name, content string) {
 	t.Helper()
 	commitFile(t, f.other, name, content)
 	git(t, f.other, "push", "-q", "origin", "main")
 }
 
-// start runs a daemon over the checkout and returns a reader for its status.
-func (f pullOnlyFixture) start(t *testing.T, interval time.Duration) (status func() RepoStatus) {
+func (f pullOnlyFixture) startDaemon(t *testing.T, interval time.Duration) (status func() RepoStatus) {
 	t.Helper()
 	cfg, err := config.Parse(fmt.Appendf(nil, `
 repositories:
@@ -104,7 +102,7 @@ repositories:
 // runOneCycle runs the startup cycle to its end and returns what it reported.
 func (f pullOnlyFixture) runOneCycle(t *testing.T) RepoStatus {
 	t.Helper()
-	status := f.start(t, time.Hour)
+	status := f.startDaemon(t, time.Hour)
 	waitFor(t, 10*time.Second, func() bool {
 		st := status()
 		return st.LastError != "" || !st.LastSuccessfulSyncAt.IsZero()
@@ -112,8 +110,8 @@ func (f pullOnlyFixture) runOneCycle(t *testing.T) RepoStatus {
 	return status()
 }
 
-// localState is everything in the checkout that a cycle with nothing to pull
-// must leave alone: branches, stash, HEAD, index, and file contents.
+// localState renders everything in the checkout that a cycle must leave alone
+// unless it fast-forwards.
 func (f pullOnlyFixture) localState(t *testing.T) string {
 	t.Helper()
 	var b strings.Builder
@@ -226,6 +224,13 @@ func TestPullOnlyLeavesTheRepositoryAlone(t *testing.T) {
 			},
 			wantError: `configured branch "main" is not checked out (currently on "feature")`,
 		},
+		"HEAD is detached": {
+			arrange: func(t *testing.T, f pullOnlyFixture) {
+				git(t, f.checkout, "checkout", "-q", "--detach")
+				f.advanceUpstream(t, "shared.txt", "upstream\n")
+			},
+			wantError: `configured branch "main" is not checked out (currently on "HEAD")`,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -261,7 +266,7 @@ func TestPullOnlyFastForwardsOnTheIntervalKeepingUncommittedWork(t *testing.T) {
 	writeFile(t, filepath.Join(f.checkout, "new.txt"), "untracked\n")
 	uncommitted := git(t, f.checkout, "status", "--porcelain")
 
-	status := f.start(t, 50*time.Millisecond)
+	status := f.startDaemon(t, 50*time.Millisecond)
 	waitFor(t, 10*time.Second, func() bool { return !status().LastSuccessfulSyncAt.IsZero() })
 
 	f.advanceUpstream(t, "shared.txt", "upstream\n")

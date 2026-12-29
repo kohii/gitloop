@@ -36,9 +36,7 @@ type RepoStatus struct {
 	// without error, so a long-silent value here — as opposed to LastError,
 	// which only reflects the most recent cycle — means this repository has
 	// been failing for a while (e.g. expired push credentials). A cycle
-	// covers fetch through push, or just the auto-commit under
-	// config.ModeCommitOnly, or fetch/classification/fast-forward (and push)
-	// under the workflows that don't auto-commit.
+	// covers every phase the repository's workflow runs.
 	LastSuccessfulSyncAt time.Time `json:"last_successful_sync_at,omitempty"`
 	LastError            string    `json:"last_error,omitempty"`
 	// WatchError is why the repository's file watch is currently down, or ""
@@ -46,8 +44,8 @@ type RepoStatus struct {
 	// the interval and on-demand cycles. It is separate from LastError because
 	// those cycles succeed and would clear it.
 	WatchError string `json:"watch_error,omitempty"`
-	// BlockedReason explains why a repository that doesn't auto-commit could
-	// not safely advance its checked-out branch. It is empty for ordinary successes.
+	// BlockedReason is the Blocked* constant for why the last cycle
+	// deliberately stopped, or "" if it did not.
 	BlockedReason string `json:"blocked_reason,omitempty"`
 	// LastAIResolveAt is stamped when the AI (on_conflict: claude) path last
 	// resolved a conflict successfully. Unlike LastError, which reflects only

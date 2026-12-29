@@ -88,9 +88,9 @@ func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, cha
 			}
 		}
 
-		// Without auto-commit there is no local write phase when fetch fails:
-		// there are no edits to preserve, and integration against stale
-		// upstream data would be unsafe. Surface the error immediately.
+		// Without auto-commit, a failed fetch leaves nothing to do: gitloop
+		// makes no commit of its own, and integrating against stale upstream
+		// data would be unsafe.
 		if !repo.AutoCommits() && fetchErr != nil {
 			result.Err = fetchErr
 			applyCycleResult(recorder, repo.Path, result, logger)

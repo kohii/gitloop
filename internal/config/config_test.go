@@ -315,7 +315,6 @@ repositories:
 }
 
 func TestParsePullOnlyWorkflow(t *testing.T) {
-	// The defaults block's mode must not leak into an explicit workflow.
 	cfg, err := Parse([]byte(`
 repositories:
   - path: ~/dev/project
@@ -331,6 +330,9 @@ defaults:
 	repo := cfg.Repositories[0]
 	if repo.Branch != "main" {
 		t.Errorf("Branch = %q, want main", repo.Branch)
+	}
+	if repo.Mode != "" {
+		t.Errorf("Mode = %q, want the defaults block's mode not to leak into an explicit workflow", repo.Mode)
 	}
 	if !repo.SyncsRemote() || repo.AutoCommits() || repo.Pushes() {
 		t.Errorf("SyncsRemote/AutoCommits/Pushes = %v/%v/%v, want true/false/false", repo.SyncsRemote(), repo.AutoCommits(), repo.Pushes())
@@ -360,7 +362,13 @@ func TestParseWorkflowRejectsInvalidCombinations(t *testing.T) {
   - path: ~/dev/project
     workflow:
       type: pull-only
+      branch: main
       on_conflict: backup
+`,
+		"pull-only without branch": `repositories:
+  - path: ~/dev/project
+    workflow:
+      type: pull-only
 `,
 		"auto-commit-only remote": `repositories:
   - path: ~/journal

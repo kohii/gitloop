@@ -335,15 +335,17 @@ repositories:
 ```
 
 It takes the same settings and follows the same rules as `committed-sync`,
-except that it never pushes. A branch that is only ahead is a normal state, not
+except that it never pushes and `branch` is required. A branch that is only ahead is a normal state, not
 an error, and `gitloop status` shows `LAST_PUSH` as `n/a`.
 
-Set `branch` to pull only while that branch is checked out. On any other
-branch, gitloop leaves the checkout alone and reports it in `LAST_ERROR`.
+gitloop pulls only while `branch` is checked out. On any other branch, or a
+detached HEAD, it leaves the checkout alone and reports it in `LAST_ERROR`.
 
 A fast-forward runs the repository's `post-merge` hook in the daemon's
 environment, where `PATH` is minimal under launchd. Git ignores the hook's exit
 status, so a failing hook appears neither in `gitloop status` nor in the log.
+The repository doesn't sync again until the hook has finished, including any
+process it started that still holds its output.
 
 ## Conflict resolution
 
