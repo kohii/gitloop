@@ -335,8 +335,9 @@ repositories:
 ```
 
 It takes the same settings and follows the same rules as `committed-sync`,
-except that it never pushes and `branch` is required. A branch that is only ahead is a normal state, not
-an error, and `gitloop status` shows `LAST_PUSH` as `n/a`.
+except that it never pushes and `branch` is required. A branch that is only
+ahead is a normal state, not an error, and `gitloop status` shows `LAST_PUSH`
+as `n/a`.
 
 gitloop pulls only while `branch` is checked out. On any other branch, or a
 detached HEAD, it leaves the checkout alone and reports it in `LAST_ERROR`.
