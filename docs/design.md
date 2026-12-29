@@ -91,18 +91,25 @@ nobody saw what happened while it was down.
 ### Workflow contracts
 
 The legacy `mode` values remain supported, but new configurations may use a
-nested `workflow` tag. The three workflow contracts are:
+nested `workflow` tag. The workflow contracts are:
 
 - `auto-commit-sync` — the existing auto-commit, fetch, integrate, and push
   behavior.
 - `auto-commit-only` — the existing local auto-commit behavior.
 - `committed-sync` — transport commits that already exist, without ever
   staging or creating a commit.
+- `pull-only` — fast-forward to upstream, without ever creating a commit or
+  pushing.
 
 `committed-sync` fetches on every cycle, pushes an ahead branch even when the
 working tree is dirty, fast-forwards whenever git is willing to, and refuses
 diverged histories. It never creates a merge commit: a human must resolve a
 divergence before gitloop can transport the resulting commits.
+
+`pull-only` shares `committed-sync`'s fast-forward path and leaves out the
+push. It is a workflow rather than a `push: false` setting because a workflow
+names a contract: the setting would need a meaning, or a rejection, under every
+other workflow, and `committed-sync` without a push would no longer sync.
 
 ### Remote command lifetime
 
@@ -160,7 +167,7 @@ only — when checking out the incoming tree would overwrite a modified or
 untracked path, and it validates every path before writing any of them, so a
 refusal leaves the checkout exactly as it was.
 
-`runCommittedSyncPhase` therefore just runs the merge and reads the outcome.
+`runFastForwardPhase` therefore just runs the merge and reads the outcome.
 Predicting the answer first — intersecting `git status --porcelain` against
 `git diff --name-only` — was tried and dropped, and is worth not
 re-inventing. It re-implements git's unpack-trees check from two commands
@@ -244,6 +251,12 @@ state for a refused fast-forward or for Diverged. This mode is stricter than a
 generic `auto_commit: false` flag: it prevents a future integration policy
 from silently creating merge commits under a workflow whose contract is that
 commits are human-created.
+
+**Pull-only repositories follow the same path, with Ahead as a no-op.**
+Unpushed commits are an expected state of a checkout someone works in, so the
+cycle succeeds. A checked-out branch other than the configured one is still an
+error, as in committed-sync: the branch the user asked to keep current is
+falling behind, and an idle status would hide that.
 
 ## Conflict flow
 
@@ -436,8 +449,8 @@ crash/staleness detection.
 - `watch_error` — why the file watch is down, absent while it is up. Separate
   from `last_error` because the interval cycles that go on without the watch
   succeed, and would clear it.
-- `blocked_reason` — a concise reason a committed-sync cycle deliberately
-  stopped, such as `dirty-working-tree`, `diverged-history`, or
+- `blocked_reason` — a concise reason a committed-sync or pull-only cycle
+  deliberately stopped, such as `dirty-working-tree`, `diverged-history`, or
   `operation-in-progress`. It is cleared by the next cycle that completes
   without a block.
 - `last_ai_resolve_at` / `last_ai_resolve_error` — the `on_conflict: claude`
@@ -478,9 +491,10 @@ handshake:
        via `defer` in addition to being called explicitly at the end of
        the phase, so a panic inside a merge or conflict-resolution step
        can't leak the flock and deadlock every subsequent cycle.
-       In `committed-sync`, this phase only attempts a fast-forward; it
-       never stages, commits, or merges.
-    3. **Push (lock released)**: push if the state was Ahead or Diverged.
+       In `committed-sync` and `pull-only`, this phase only attempts a
+       fast-forward; it never stages, commits, or merges.
+    3. **Push (lock released)**: push if the state was Ahead or Diverged,
+       unless the workflow is `pull-only`.
        Like fetch, this is network I/O that doesn't touch the working
        tree; holding the lock across a slow push would just delay the
        external writer.

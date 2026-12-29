@@ -83,15 +83,15 @@ func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, cha
 					// mode, and this is a transient failure in a repo that syncs.
 					logger.Warn("fetch failed; committing local changes only this cycle", "error", fetchErr)
 				} else {
-					logger.Warn("fetch failed; committed-sync cycle deferred", "error", fetchErr)
+					logger.Warn("fetch failed; cycle deferred", "error", fetchErr)
 				}
 			}
 		}
 
-		// A committed-sync cycle has no local write phase when fetch fails:
-		// there is no auto-commit to preserve, and integration against stale
+		// Without auto-commit there is no local write phase when fetch fails:
+		// there are no edits to preserve, and integration against stale
 		// upstream data would be unsafe. Surface the error immediately.
-		if repo.IsCommittedSync() && fetchErr != nil {
+		if !repo.AutoCommits() && fetchErr != nil {
 			result.Err = fetchErr
 			applyCycleResult(recorder, repo.Path, result, logger)
 			return
@@ -107,7 +107,7 @@ func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, cha
 			applyCycleResult(recorder, repo.Path, result, logger)
 			return
 		}
-		plan := planCycle(repo.AutoCommits(), obs)
+		plan := planCycle(repo, obs)
 		logger.Info("planned sync cycle", "intent", plan.Intent.String(), "dirty", obs.Dirty, "upstream", upstreamLabel(obs.Upstream))
 
 		var needPush bool
@@ -173,10 +173,11 @@ func runRepoLoop(ctx context.Context, git GitClient, repo config.Repository, cha
 		applyCycleResult(recorder, repo.Path, result, logger)
 	}
 
-	if repo.IsCommittedSync() {
-		// Manual commits change .git rather than the watched working tree, so
-		// no change is announced after the user commits. Run once at
-		// startup to avoid waiting for the first interval tick.
+	if !repo.AutoCommits() {
+		// What these workflows act on, commits made by hand or upstream,
+		// changes nothing in the watched working tree, so no change is
+		// announced. Run once at startup to avoid waiting for the first
+		// interval tick.
 		runCycle("startup")
 	}
 
@@ -289,7 +290,7 @@ func applyInterruptedCycleProgress(recorder *statusRecorder, repoPath string, re
 // decided is false then, meaning that asking again later may change the answer.
 func resolveRepositoryMode(git GitClient, repo config.Repository, logger *slog.Logger) (resolved config.Repository, decided bool) {
 	if repo.Mode == config.ModeCommitOnly || repo.ModeWasExplicitlySet() ||
-		repo.WorkflowWasExplicitlySet() || repo.IsCommittedSync() {
+		repo.WorkflowWasExplicitlySet() || !repo.AutoCommits() {
 		return repo, true
 	}
 

@@ -66,11 +66,11 @@ func committedSyncRepo() config.Repository {
 	}
 }
 
-func TestRunCommittedSyncPhaseNeverCommitsDirtyChanges(t *testing.T) {
+func TestRunFastForwardPhaseNeverCommitsDirtyChanges(t *testing.T) {
 	git := &committedSyncFakeGit{fakeGit: &fakeGit{dirty: true}, ahead: 0, behind: 1, ffErr: errRefusedFF}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	result, _, needPush := runCommittedSyncPhase(git, committedSyncRepo(), logger)
+	result, _, needPush := runFastForwardPhase(git, committedSyncRepo(), logger)
 
 	if result.BlockedReason != BlockedDirtyBehind {
 		t.Errorf("BlockedReason = %q, want %q", result.BlockedReason, BlockedDirtyBehind)
@@ -83,11 +83,11 @@ func TestRunCommittedSyncPhaseNeverCommitsDirtyChanges(t *testing.T) {
 	}
 }
 
-func TestRunCommittedSyncPhasePushesExistingCommitsWithDirtyTree(t *testing.T) {
+func TestRunFastForwardPhasePushesExistingCommitsWithDirtyTree(t *testing.T) {
 	git := &committedSyncFakeGit{fakeGit: &fakeGit{dirty: true}, ahead: 1, behind: 0}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	result, branch, needPush := runCommittedSyncPhase(git, committedSyncRepo(), logger)
+	result, branch, needPush := runFastForwardPhase(git, committedSyncRepo(), logger)
 
 	if result.Err != nil {
 		t.Fatalf("Err = %v, want nil", result.Err)
@@ -100,25 +100,40 @@ func TestRunCommittedSyncPhasePushesExistingCommitsWithDirtyTree(t *testing.T) {
 	}
 }
 
-func TestRunCommittedSyncPhaseFastForwardsCleanTree(t *testing.T) {
+// TestRunFastForwardPhaseLeavesCommitsUnpushedUnderPullOnly covers the commit
+// that lands after the cycle observed the branch as behind: this phase then
+// classifies it as ahead, past planCycle's own check.
+func TestRunFastForwardPhaseLeavesCommitsUnpushedUnderPullOnly(t *testing.T) {
+	git := &committedSyncFakeGit{fakeGit: &fakeGit{}, ahead: 1, behind: 0}
+	repo := committedSyncRepo()
+	repo.Mode, repo.Workflow = "", config.WorkflowPullOnly
+
+	result, _, needPush := runFastForwardPhase(git, repo, discardLogger())
+
+	if result.Err != nil || result.BlockedReason != "" || needPush {
+		t.Errorf("ahead result = err:%v reason:%q needPush:%v, want nil/empty/false", result.Err, result.BlockedReason, needPush)
+	}
+}
+
+func TestRunFastForwardPhaseFastForwardsCleanTree(t *testing.T) {
 	git := &committedSyncFakeGit{fakeGit: &fakeGit{}, ahead: 0, behind: 1}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	result, _, needPush := runCommittedSyncPhase(git, committedSyncRepo(), logger)
+	result, _, needPush := runFastForwardPhase(git, committedSyncRepo(), logger)
 
 	if result.Err != nil || needPush || git.ffCount != 1 {
 		t.Errorf("clean behind result = err:%v needPush:%v ff:%d, want nil/false/1", result.Err, needPush, git.ffCount)
 	}
 }
 
-// TestRunCommittedSyncPhaseFastForwardsOverADirtyTree pins the point of
+// TestRunFastForwardPhaseFastForwardsOverADirtyTree pins the point of
 // leaving the decision to git: uncommitted work no longer pre-empts the
 // fast-forward, so a checkout stays current while unrelated files are edited.
-func TestRunCommittedSyncPhaseFastForwardsOverADirtyTree(t *testing.T) {
+func TestRunFastForwardPhaseFastForwardsOverADirtyTree(t *testing.T) {
 	git := &committedSyncFakeGit{fakeGit: &fakeGit{dirty: true}, ahead: 0, behind: 1}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	result, _, needPush := runCommittedSyncPhase(git, committedSyncRepo(), logger)
+	result, _, needPush := runFastForwardPhase(git, committedSyncRepo(), logger)
 
 	if result.Err != nil || result.BlockedReason != "" {
 		t.Fatalf("result = err:%v reason:%q, want nil/empty", result.Err, result.BlockedReason)
@@ -131,14 +146,14 @@ func TestRunCommittedSyncPhaseFastForwardsOverADirtyTree(t *testing.T) {
 	}
 }
 
-// TestRunCommittedSyncPhaseLeavesACleanTreeRefusalUnclassified keeps the
+// TestRunFastForwardPhaseLeavesACleanTreeRefusalUnclassified keeps the
 // dirty-working-tree status honest: a fast-forward that fails for some other
 // reason must surface the git error rather than blame the user's edits.
-func TestRunCommittedSyncPhaseLeavesACleanTreeRefusalUnclassified(t *testing.T) {
+func TestRunFastForwardPhaseLeavesACleanTreeRefusalUnclassified(t *testing.T) {
 	git := &committedSyncFakeGit{fakeGit: &fakeGit{}, ahead: 0, behind: 1, ffErr: errRefusedFF}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	result, _, _ := runCommittedSyncPhase(git, committedSyncRepo(), logger)
+	result, _, _ := runFastForwardPhase(git, committedSyncRepo(), logger)
 
 	if result.Err == nil {
 		t.Fatal("Err = nil, want the underlying fast-forward failure")
@@ -148,11 +163,11 @@ func TestRunCommittedSyncPhaseLeavesACleanTreeRefusalUnclassified(t *testing.T) 
 	}
 }
 
-func TestRunCommittedSyncPhaseRefusesDivergedHistory(t *testing.T) {
+func TestRunFastForwardPhaseRefusesDivergedHistory(t *testing.T) {
 	git := &committedSyncFakeGit{fakeGit: &fakeGit{}, ahead: 1, behind: 1}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	result, _, needPush := runCommittedSyncPhase(git, committedSyncRepo(), logger)
+	result, _, needPush := runFastForwardPhase(git, committedSyncRepo(), logger)
 
 	if result.BlockedReason != BlockedDiverged || result.Err == nil {
 		t.Errorf("diverged result = reason:%q err:%v, want blocked error", result.BlockedReason, result.Err)
@@ -162,14 +177,14 @@ func TestRunCommittedSyncPhaseRefusesDivergedHistory(t *testing.T) {
 	}
 }
 
-func TestRunCommittedSyncPhaseRefusesDifferentCheckedOutBranch(t *testing.T) {
+func TestRunFastForwardPhaseRefusesDifferentCheckedOutBranch(t *testing.T) {
 	git := &checkedOutBranchFakeGit{
 		committedSyncFakeGit: &committedSyncFakeGit{fakeGit: &fakeGit{}, ahead: 0, behind: 1},
 		branch:               "feature",
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	result, branch, needPush := runCommittedSyncPhase(git, committedSyncRepo(), logger)
+	result, branch, needPush := runFastForwardPhase(git, committedSyncRepo(), logger)
 
 	if result.Err == nil || branch != "" || needPush {
 		t.Errorf("branch mismatch result = err:%v branch:%q needPush:%v, want error/no branch/no push", result.Err, branch, needPush)

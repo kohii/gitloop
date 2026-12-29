@@ -314,6 +314,29 @@ repositories:
 	}
 }
 
+func TestParsePullOnlyWorkflow(t *testing.T) {
+	// The defaults block's mode must not leak into an explicit workflow.
+	cfg, err := Parse([]byte(`
+repositories:
+  - path: ~/dev/project
+    workflow:
+      type: pull-only
+      branch: main
+defaults:
+  mode: sync
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	repo := cfg.Repositories[0]
+	if repo.Branch != "main" {
+		t.Errorf("Branch = %q, want main", repo.Branch)
+	}
+	if !repo.SyncsRemote() || repo.AutoCommits() || repo.Pushes() {
+		t.Errorf("SyncsRemote/AutoCommits/Pushes = %v/%v/%v, want true/false/false", repo.SyncsRemote(), repo.AutoCommits(), repo.Pushes())
+	}
+}
+
 func TestParseWorkflowRejectsInvalidCombinations(t *testing.T) {
 	cases := map[string]string{
 		"unknown type": `repositories:
@@ -332,6 +355,12 @@ func TestParseWorkflowRejectsInvalidCombinations(t *testing.T) {
     settle: 1s
     workflow:
       type: committed-sync
+`,
+		"pull-only auto-commit setting": `repositories:
+  - path: ~/dev/project
+    workflow:
+      type: pull-only
+      on_conflict: backup
 `,
 		"auto-commit-only remote": `repositories:
   - path: ~/journal

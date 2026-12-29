@@ -25,8 +25,8 @@ type cycleResult struct {
 	// files in the working tree that still need attention.
 	Conflict bool
 	// BlockedReason is a stable status-facing reason for a deliberate
-	// committed-sync refusal, such as a dirty working tree behind upstream or
-	// divergent histories. It is intentionally separate from Err so callers
+	// refusal, such as a dirty working tree behind upstream or divergent
+	// histories. It is intentionally separate from Err so callers
 	// can display a concise actionable status while retaining the full error.
 	BlockedReason string
 	Err           error
@@ -147,7 +147,7 @@ func runLockedPhases(git GitClient, repo config.Repository, hostname string, log
 	if repo.AutoCommits() {
 		result = runCommitPhase(git, hostname, logger)
 	} else {
-		result, branch, needPush = runCommittedSyncPhase(git, repo, logger)
+		result, branch, needPush = runFastForwardPhase(git, repo, logger)
 	}
 	if repo.AutoCommits() && repo.SyncsRemote() && result.Err == nil && upstreamFresh {
 		integrateResult, b, n := runIntegratePhase(git, repo, hostname, logger, recorder)
@@ -244,15 +244,15 @@ func runIntegratePhase(git GitClient, repo config.Repository, hostname string, l
 	return
 }
 
-// runCommittedSyncPhase transports only commits that already exist. It never
-// stages or creates a commit and never merges divergent histories. A push is
-// safe with a dirty working tree because it changes the remote ref, not the
-// checkout, and a fast-forward is left to git to accept or refuse.
+// runFastForwardPhase integrates for the workflows that don't auto-commit. It
+// never stages or creates a commit and never merges divergent histories. A
+// push is safe with a dirty working tree because it changes the remote ref,
+// not the checkout, and a fast-forward is left to git to accept or refuse.
 //
 // The caller holds the configured save lock. With save-lock coordination
 // disabled, git's own overwrite checks remain the guard, but external
 // writers have no advisory-lock handshake with the daemon.
-func runCommittedSyncPhase(git GitClient, repo config.Repository, logger *slog.Logger) (result cycleResult, branch string, needPush bool) {
+func runFastForwardPhase(git GitClient, repo config.Repository, logger *slog.Logger) (result cycleResult, branch string, needPush bool) {
 	var err error
 	branch, err = checkedOutBranch(git, repo.Branch)
 	if err != nil {
@@ -268,14 +268,14 @@ func runCommittedSyncPhase(git GitClient, repo config.Repository, logger *slog.L
 	}
 	state := statemachine.Classify(ahead, behind)
 	result.Action = statemachine.ActionFor(state)
-	logger.Info("classified committed-sync state", "state", state.String(), "ahead", ahead, "behind", behind)
+	logger.Info("classified fast-forward-only state", "state", state.String(), "ahead", ahead, "behind", behind)
 
 	switch state {
 	case statemachine.Equal:
 		// A dirty tree is fine when no remote commit needs to be checked out.
 
 	case statemachine.Ahead:
-		needPush = true
+		needPush = repo.Pushes()
 
 	case statemachine.Behind:
 		// Ask git instead of pre-screening the working tree. `git merge
